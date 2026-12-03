@@ -1,0 +1,866 @@
+import 'package:firebase_auth/firebase_auth.dart';
+import 'package:firebase_database/firebase_database.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'avatar_service.dart';
+import 'groups.dart';
+import 'join_requests_screen.dart';
+import 'profile_widgets.dart';
+import 'user_profile_screen.dart';
+import 'user_widgets.dart';
+import 'verified_badge.dart';
+
+class GroupInfoScreen extends StatefulWidget {
+  final String groupId;
+
+  const GroupInfoScreen({super.key, required this.groupId});
+
+  @override
+  State<GroupInfoScreen> createState() => _GroupInfoScreenState();
+}
+
+class _GroupInfoScreenState extends State<GroupInfoScreen> {
+  final String _myUid = FirebaseAuth.instance.currentUser!.uid;
+  final _db = FirebaseDatabase.instance;
+
+  late final Stream<DatabaseEvent> _groupStream =
+      _db.ref('groups/${widget.groupId}').onValue;
+  late final Stream<DatabaseEvent> _membersStream =
+      _db.ref('group_members/${widget.groupId}').onValue;
+  Stream<DatabaseEvent>? _bannedListStream;
+
+  String _ownerUid = '';
+  bool _isPrivate = false;
+  bool _codeRequested = false;
+  // دوري في الجروب: 'admin' للمالك والمشرفين، و'member' للبقية
+  String _myRole = 'member';
+  bool get _isRealOwner => _ownerUid == _myUid;
+  // صلاحيات الإدارة لصاحب الجروب فقط (حذف الجروب وتعديله وترقية المشرفين)
+  bool get _isOwner => _isRealOwner;
+  // المشرف والمالك يستطيعان الطرد والمنع وفك المنع
+  bool get _canModerate => _isOwner || _myRole == 'admin';
+
+  Future<void> _toggleRole(String uid, String name, bool isMod) async {
+    final ok = await _confirm(
+      isMod ? 'إزالة الإشراف' : 'ترقية لمشرف',
+      isMod
+          ? 'سيُزال الإشراف عن $name.'
+          : '$name سيصبح مشرفاً: يستطيع طرد الأعضاء ومنعهم وحذف الرسائل.',
+      isMod ? 'إزالة' : 'ترقية',
+    );
+    if (!ok) return;
+    await _run(() => setMemberRole(widget.groupId, uid, isMod ? 'member' : 'admin'));
+  }
+
+  bool _uploading = false;
+
+  Future<void> _changePhoto() async {
+    if (_uploading) return;
+    setState(() => _uploading = true);
+    try {
+      final saved = await pickAndSaveGroupAvatar(widget.groupId);
+      if (saved != null) _showMessage('تم تحديث صورة الجروب');
+    } on FirebaseException catch (e) {
+      _showMessage('تعذر حفظ الصورة: ${e.message ?? e.code}');
+    } catch (e) {
+      _showMessage('تعذر حفظ الصورة: $e');
+    } finally {
+      if (mounted) setState(() => _uploading = false);
+    }
+  }
+
+  Future<void> _delete() async {
+    if (!await _confirm('حذف الجروب',
+        'سيُحذف الجروب ورسائله وأعضاؤه نهائياً. هل أنت متأكد؟', 'حذف')) {
+      return;
+    }
+    if (!mounted) return;
+    final navigator = Navigator.of(context);
+    await _run(() async {
+      await deleteGroup(widget.groupId);
+      if (mounted) navigator.pop(true);
+    });
+  }
+
+  void _showMessage(String message) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(message)));
+  }
+
+  Future<bool> _confirm(String title, String message, String action) async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => Directionality(
+        textDirection: TextDirection.rtl,
+        child: AlertDialog(
+          title: Text(title),
+          content: Text(message),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: const Text('إلغاء'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(ctx, true),
+              child: Text(action),
+            ),
+          ],
+        ),
+      ),
+    );
+    return ok == true;
+  }
+
+  Future<void> _run(Future<void> Function() action) async {
+    try {
+      await action();
+    } on FirebaseException catch (e) {
+      _showMessage('تعذر تنفيذ الإجراء: ${e.message ?? e.code}');
+    } catch (e) {
+      _showMessage('تعذر تنفيذ الإجراء: $e');
+    }
+  }
+
+  Future<void> _kick(String uid, String name) async {
+    if (!await _confirm('طرد العضو', 'هل تريد طرد $name من الجروب؟', 'طرد')) {
+      return;
+    }
+    await _run(() => removeMember(widget.groupId, uid));
+  }
+
+  Future<void> _ban(String uid, String name) async {
+    if (!await _confirm(
+        'منع العضو', 'سيُطرد $name من الجروب ولن يستطيع الانضمام مرة أخرى.', 'منع')) {
+      return;
+    }
+    await _run(() => _db.ref().update({
+          'group_banned/${widget.groupId}/$uid': true,
+          'group_members/${widget.groupId}/$uid': null,
+          'user_groups/$uid/${widget.groupId}': null,
+        }));
+  }
+
+  Future<void> _unban(String uid) async {
+    await _run(() => _db.ref('group_banned/${widget.groupId}/$uid').remove());
+  }
+
+  Future<void> _mute(String uid, String name) async {
+    final choice = await showDialog<Duration>(
+      context: context,
+      builder: (ctx) => Directionality(
+        textDirection: TextDirection.rtl,
+        child: SimpleDialog(
+          title: Text('كتم $name'),
+          children: [
+            SimpleDialogOption(
+              onPressed: () => Navigator.pop(ctx, const Duration(hours: 1)),
+              child: const Text('ساعة'),
+            ),
+            SimpleDialogOption(
+              onPressed: () => Navigator.pop(ctx, const Duration(days: 1)),
+              child: const Text('يوم'),
+            ),
+            SimpleDialogOption(
+              onPressed: () => Navigator.pop(ctx, const Duration(days: 7)),
+              child: const Text('أسبوع'),
+            ),
+            SimpleDialogOption(
+              onPressed: () => Navigator.pop(ctx, Duration.zero),
+              child: const Text('فك الكتم'),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (choice == null) return;
+    if (choice == Duration.zero) {
+      await _run(() => unmuteMember(widget.groupId, uid));
+    } else {
+      await _run(() => muteMember(widget.groupId, uid, choice));
+    }
+  }
+
+  Future<void> _leave() async {
+    if (!await _confirm('مغادرة الجروب', 'هل تريد مغادرة هذا الجروب؟', 'مغادرة')) {
+      return;
+    }
+    await _run(() => leaveGroup(widget.groupId));
+  }
+
+  Future<void> _join() async {
+    if (_isPrivate) {
+      await _run(() => requestJoin(widget.groupId));
+      return;
+    }
+    await _run(() => joinGroup(widget.groupId));
+  }
+
+  // زر الطلب للجروب الخاص، ويتحول إلى إلغاء الطلب إذا كان معلقاً
+  Widget _requestButton() {
+    return StreamBuilder<DatabaseEvent>(
+      stream: _db.ref('join_requests/${widget.groupId}/$_myUid').onValue,
+      builder: (context, rSnap) {
+        if (!rSnap.hasData) return const SizedBox.shrink();
+        if (rSnap.data!.snapshot.exists) {
+          return OutlinedButton.icon(
+            style: OutlinedButton.styleFrom(
+              minimumSize: const Size.fromHeight(52),
+              shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(18)),
+            ),
+            onPressed: () => _run(() => cancelJoinRequest(widget.groupId)),
+            icon: const Icon(Icons.hourglass_top_rounded),
+            label: const Text('طلبك قيد المراجعة، اضغط للإلغاء'),
+          );
+        }
+        return FilledButton.icon(
+          style: _bigButton,
+          onPressed: _join,
+          icon: const Icon(Icons.lock_person_rounded),
+          label: const Text('طلب انضمام'),
+        );
+      },
+    );
+  }
+
+  // بطاقة المالك: تحويل الجروب بين خاص وعام
+  Widget _privacyCard(GroupInfo g) {
+    return _card(
+      SwitchListTile(
+        secondary: Icon(g.isPrivate ? Icons.lock_rounded : Icons.public_rounded),
+        title: const Text('جروب خاص'),
+        subtitle: Text(g.isPrivate
+            ? 'الانضمام بطلب يقبله المشرف'
+            : 'الانضمام مباشر لأي مستخدم'),
+        value: g.isPrivate,
+        onChanged: (v) => _run(() => setGroupPrivate(widget.groupId, v)),
+      ),
+    );
+  }
+
+  // بطاقة الوضع البطيء للمالك والمشرفين: اختيار الفاصل بين رسائل الأعضاء
+  Widget _slowModeCard() {
+    return StreamBuilder<DatabaseEvent>(
+      stream: _db.ref('group_slow/${widget.groupId}').onValue,
+      builder: (context, snap) {
+        final raw = snap.data?.snapshot.value;
+        final current = raw is num ? raw.toInt() : 0;
+        final scheme = Theme.of(context).colorScheme;
+        return _card(
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 14, 16, 16),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    Container(
+                      padding: const EdgeInsets.all(8),
+                      decoration: BoxDecoration(
+                        color: scheme.primary.withValues(alpha: 0.14),
+                        borderRadius: BorderRadius.circular(12),
+                      ),
+                      child: Icon(Icons.hourglass_bottom_rounded,
+                          size: 20, color: scheme.primary),
+                    ),
+                    const SizedBox(width: 12),
+                    const Expanded(
+                      child: Text(
+                        'الوضع البطيء',
+                        style: TextStyle(
+                            fontSize: 16, fontWeight: FontWeight.w800),
+                      ),
+                    ),
+                    AnimatedContainer(
+                      duration: const Duration(milliseconds: 200),
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 10, vertical: 3),
+                      decoration: BoxDecoration(
+                        color: current > 0
+                            ? scheme.primary
+                            : scheme.surfaceContainerHighest,
+                        borderRadius: BorderRadius.circular(12),
+                      ),
+                      child: Text(
+                        current > 0 ? 'مفعّل' : 'معطّل',
+                        style: TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w700,
+                          color: current > 0
+                              ? scheme.onPrimary
+                              : scheme.onSurfaceVariant,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 10),
+                AnimatedSwitcher(
+                  duration: const Duration(milliseconds: 200),
+                  child: Text(
+                    current > 0
+                        ? 'يستطيع العضو إرسال رسالة واحدة كل ${slowModeLabel(current)}، ويظهر له مؤقت انتظار. المالك والمشرفون مستثنون.'
+                        : 'اختر فاصلاً زمنياً بين رسائل كل عضو للحد من الإزعاج.',
+                    key: ValueKey(current),
+                    style: TextStyle(
+                      fontSize: 13,
+                      height: 1.5,
+                      color: scheme.onSurfaceVariant,
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 12),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: [
+                    for (final s in slowModeOptions)
+                      ChoiceChip(
+                        label: Text(slowModeLabel(s)),
+                        selected: current == s,
+                        showCheckmark: false,
+                        shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(14)),
+                        onSelected: (_) {
+                          if (current != s) {
+                            _run(() => setSlowMode(widget.groupId, s));
+                          }
+                        },
+                      ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        );
+      },
+    );
+  }
+
+  // مدخل طلبات الانضمام للمالك والمشرفين مع عدد الطلبات المعلقة
+  Widget _requestsEntry() {
+    if (!_isPrivate) return const SizedBox.shrink();
+    return StreamBuilder<DatabaseEvent>(
+      stream: _db.ref('join_requests/${widget.groupId}').onValue,
+      builder: (context, snap) {
+        final raw = snap.data?.snapshot.value;
+        final n = raw is Map ? raw.length : 0;
+        final scheme = Theme.of(context).colorScheme;
+        return _card(
+          ListTile(
+            leading: const Icon(Icons.how_to_reg_rounded),
+            title: const Text('طلبات الانضمام'),
+            trailing: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                if (n > 0)
+                  Container(
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 9, vertical: 2),
+                    decoration: BoxDecoration(
+                      color: scheme.primary,
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                    child: Text(
+                      '$n',
+                      style: TextStyle(
+                        color: scheme.onPrimary,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                  ),
+                const SizedBox(width: 4),
+                const Icon(Icons.chevron_left_rounded),
+              ],
+            ),
+            onTap: () => Navigator.of(context).push(
+              MaterialPageRoute(
+                builder: (_) => JoinRequestsScreen(groupId: widget.groupId),
+              ),
+            ),
+          ),
+        );
+      },
+    );
+  }
+
+  // ---------- الأقسام ----------
+
+  // بطاقة بإطار موحّد مع صفحات الملف الشخصي
+  Widget _card(Widget child) {
+    return Container(
+      margin: const EdgeInsets.fromLTRB(16, 0, 16, 14),
+      decoration: profileCardDecoration(context),
+      child: Material(
+        type: MaterialType.transparency,
+        clipBehavior: Clip.antiAlias,
+        borderRadius: BorderRadius.circular(24),
+        child: child,
+      ),
+    );
+  }
+
+  ButtonStyle get _bigButton => FilledButton.styleFrom(
+        minimumSize: const Size.fromHeight(52),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
+        textStyle: const TextStyle(fontSize: 15, fontWeight: FontWeight.w800),
+      );
+
+  Widget _header(GroupInfo g) {
+    final theme = Theme.of(context);
+    final bannerH = MediaQuery.of(context).padding.top + kToolbarHeight + 100;
+    const r = 56.0; // نصف قطر الصورة مع الحلقة
+    // لون ثابت لكل جروب
+    final hue = (g.id.hashCode % 360).abs().toDouble();
+    final c1 = HSLColor.fromAHSL(1, hue, 0.70, 0.50).toColor();
+    final c2 = HSLColor.fromAHSL(1, (hue + 60) % 360, 0.55, 0.18).toColor();
+
+    return Column(
+      children: [
+        SizedBox(
+          height: bannerH + r,
+          child: Stack(
+            children: [
+              Positioned(
+                top: 0,
+                left: 0,
+                right: 0,
+                height: bannerH,
+                child: DecoratedBox(
+                  decoration: BoxDecoration(
+                    borderRadius: const BorderRadius.vertical(
+                        bottom: Radius.circular(40)),
+                    gradient: LinearGradient(
+                      colors: [c1, c2],
+                      begin: Alignment.topRight,
+                      end: Alignment.bottomLeft,
+                    ),
+                  ),
+                ),
+              ),
+              Positioned(
+                top: bannerH - r,
+                left: 0,
+                right: 0,
+                child: Center(
+                  child: Container(
+                    padding: const EdgeInsets.all(5),
+                    decoration: BoxDecoration(
+                      shape: BoxShape.circle,
+                      color: theme.scaffoldBackgroundColor,
+                      boxShadow: [
+                        BoxShadow(
+                          color: c1.withValues(alpha: 0.4),
+                          blurRadius: 24,
+                          offset: const Offset(0, 8),
+                        ),
+                      ],
+                    ),
+                    // المالك يضغط على الصورة لتغييرها
+                    child: GestureDetector(
+                      onTap: _isOwner ? _changePhoto : null,
+                      child: Stack(
+                        children: [
+                          GroupAvatar(gid: g.id, radius: r - 5),
+                          if (_isOwner)
+                            Positioned(
+                              bottom: 0,
+                              right: 0,
+                              child: CircleAvatar(
+                                radius: 16,
+                                backgroundColor: theme.colorScheme.primary,
+                                child: _uploading
+                                    ? SizedBox(
+                                        width: 16,
+                                        height: 16,
+                                        child: CircularProgressIndicator(
+                                          strokeWidth: 2,
+                                          color: theme.colorScheme.onPrimary,
+                                        ),
+                                      )
+                                    : Icon(
+                                        Icons.photo_camera_rounded,
+                                        size: 17,
+                                        color: theme.colorScheme.onPrimary,
+                                      ),
+                              ),
+                            ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 14),
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 24),
+          child: NameWithBadge(
+            name: g.shownName,
+            verified: g.verified,
+            badgeSize: 22,
+            style: const TextStyle(fontSize: 25, fontWeight: FontWeight.w800),
+          ),
+        ),
+        const SizedBox(height: 10),
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 20),
+          child: Wrap(
+            alignment: WrapAlignment.center,
+            spacing: 8,
+            runSpacing: 8,
+            children: [
+              if (g.code.isNotEmpty)
+                // رقم الجروب: اضغط للنسخ
+                GestureDetector(
+                  onTap: () {
+                    Clipboard.setData(ClipboardData(text: g.code));
+                    _showMessage('تم نسخ رقم الجروب');
+                  },
+                  child: ProfileChip(
+                    icon: Icons.copy_rounded,
+                    text: g.code,
+                    color: theme.colorScheme.primary,
+                  ),
+                ),
+              if (g.pinned)
+                const ProfileChip(
+                  icon: Icons.push_pin_rounded,
+                  text: 'مثبّت',
+                  color: Colors.orange,
+                ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 18),
+        if (g.description.isNotEmpty)
+          _card(
+            Padding(
+              padding: const EdgeInsets.all(16),
+              child: SizedBox(
+                width: double.infinity,
+                child: Text(
+                  g.description,
+                  textAlign: TextAlign.center,
+                  style: const TextStyle(height: 1.5),
+                ),
+              ),
+            ),
+          ),
+        if (_isOwner)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 0, 16, 14),
+            child: FilledButton.icon(
+              style: _bigButton,
+              onPressed: () => showGroupEditor(context, existing: g),
+              icon: const Icon(Icons.edit_rounded),
+              label: const Text('تعديل الجروب'),
+            ),
+          ),
+      ],
+    );
+  }
+
+  // زر الانضمام / المغادرة حسب حالتي
+  Widget _membershipAction() {
+    if (_isRealOwner) return const SizedBox.shrink();
+    return StreamBuilder<DatabaseEvent>(
+      stream: _db.ref('group_banned/${widget.groupId}/$_myUid').onValue,
+      builder: (context, bSnap) {
+        return StreamBuilder<DatabaseEvent>(
+          stream: _db.ref('group_members/${widget.groupId}/$_myUid').onValue,
+          builder: (context, mSnap) {
+            if (!bSnap.hasData || !mSnap.hasData) return const SizedBox.shrink();
+            final banned = bSnap.data!.snapshot.exists;
+            final member = mSnap.data!.snapshot.exists;
+
+            Widget child;
+            if (banned) {
+              child = const Text('تم منعك من الانضمام إلى هذا الجروب');
+            } else if (member) {
+              child = OutlinedButton.icon(
+                style: OutlinedButton.styleFrom(
+                  minimumSize: const Size.fromHeight(52),
+                  foregroundColor: Colors.red,
+                  shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(18)),
+                ),
+                onPressed: _leave,
+                icon: const Icon(Icons.logout_rounded),
+                label: const Text('مغادرة الجروب'),
+              );
+            } else {
+              child = _isPrivate
+                  ? _requestButton()
+                  : FilledButton.icon(
+                      style: _bigButton,
+                      onPressed: _join,
+                      icon: const Icon(Icons.group_add_rounded),
+                      label: const Text('انضمام للجروب'),
+                    );
+            }
+            return Padding(
+              padding: const EdgeInsets.fromLTRB(16, 0, 16, 14),
+              child: Center(child: child),
+            );
+          },
+        );
+      },
+    );
+  }
+
+  Widget _sectionTitle(String text) {
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 16, 16, 4),
+      child: Text(
+        text,
+        style: TextStyle(
+          fontWeight: FontWeight.bold,
+          color: Theme.of(context).colorScheme.primary,
+        ),
+      ),
+    );
+  }
+
+  Widget _members() {
+    return StreamBuilder<DatabaseEvent>(
+      stream: _membersStream,
+      builder: (context, snap) {
+        if (!snap.hasData) {
+          return const Padding(
+            padding: EdgeInsets.all(24),
+            child: Center(child: CircularProgressIndicator()),
+          );
+        }
+        final raw = snap.data!.snapshot.value;
+        final members = <Map<String, dynamic>>[];
+        if (raw is Map) {
+          for (final e in raw.entries) {
+            final v = e.value is Map ? e.value as Map : const {};
+            members.add({
+              'uid': e.key as String,
+              'role': '${v['role'] ?? 'member'}',
+              'joinedAt': v['joinedAt'] is int ? v['joinedAt'] as int : 0,
+            });
+          }
+        }
+        members.sort((a, b) {
+          final ar = a['role'] == 'admin' ? 0 : 1;
+          final br = b['role'] == 'admin' ? 0 : 1;
+          if (ar != br) return ar.compareTo(br);
+          return (a['joinedAt'] as int).compareTo(b['joinedAt'] as int);
+        });
+        _myRole = 'member';
+        for (final m in members) {
+          if (m['uid'] == _myUid) _myRole = m['role'] as String;
+        }
+
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            _card(
+              Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  _sectionTitle('الأعضاء (${members.length})'),
+                  if (members.isEmpty)
+                    const Padding(
+                      padding: EdgeInsets.all(16),
+                      child: Text('لا يوجد أعضاء بعد'),
+                    ),
+                  for (final m in members)
+                    _memberTile(m['uid'] as String, m['role'] as String),
+                  const SizedBox(height: 8),
+                ],
+              ),
+            ),
+            // هنا بعد معرفة دوري، حتى يرى المشرف قائمة الممنوعين
+            _banned(),
+          ],
+        );
+      },
+    );
+  }
+
+  Widget _memberTile(String uid, String role) {
+    final isOwnerUid = uid == _ownerUid;
+    final isMod = role == 'admin' && !isOwnerUid;
+    final canTarget = uid != _myUid && !isOwnerUid;
+    // المالك يطرد ويمنع الجميع ويرقّي، والمشرف يطرد ويمنع الأعضاء العاديين فقط
+    final canKickOrBan = canTarget && (_isOwner || (_canModerate && !isMod));
+    final canChangeRole = canTarget && _isOwner;
+    return UserLive(
+      uid: uid,
+      builder: (context, u) {
+        return ListTile(
+          leading: UserAvatar(user: u, openProfileOnTap: false),
+          title: Row(
+            children: [
+              Flexible(
+                child: NameWithBadge(
+                  name: u.shownName,
+                  verified: u.verified, tier: u.tier, badgeHidden: u.badgeHidden,
+                  style: const TextStyle(fontSize: 16),
+                ),
+              ),
+              if (isOwnerUid || isMod) ...[
+                const SizedBox(width: 8),
+                Container(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
+                  decoration: BoxDecoration(
+                    color: Theme.of(context).colorScheme.secondaryContainer,
+                    borderRadius: BorderRadius.circular(8),
+                  ),
+                  child: Text(isOwnerUid ? 'المالك' : 'مشرف',
+                      style: const TextStyle(fontSize: 10)),
+                ),
+              ],
+            ],
+          ),
+          subtitle: UsernameText(username: u.username),
+          onTap: () => openUserProfile(context, uid),
+          trailing: (canKickOrBan || canChangeRole)
+              ? PopupMenuButton<String>(
+                  onSelected: (v) {
+                    if (v == 'role') _toggleRole(uid, u.shownName, isMod);
+                    if (v == 'kick') _kick(uid, u.shownName);
+                    if (v == 'mute') _mute(uid, u.shownName);
+                    if (v == 'ban') _ban(uid, u.shownName);
+                  },
+                  itemBuilder: (_) => [
+                    if (canChangeRole)
+                      PopupMenuItem(
+                        value: 'role',
+                        child: Text(isMod ? 'إزالة الإشراف' : 'ترقية لمشرف'),
+                      ),
+                    if (canKickOrBan)
+                      const PopupMenuItem(value: 'mute', child: Text('كتم')),
+                    if (canKickOrBan)
+                      const PopupMenuItem(value: 'kick', child: Text('طرد')),
+                    if (canKickOrBan)
+                      const PopupMenuItem(
+                          value: 'ban', child: Text('طرد ومنع من الانضمام')),
+                  ],
+                )
+              : null,
+        );
+      },
+    );
+  }
+
+  Widget _banned() {
+    if (!_canModerate) {
+      _bannedListStream = null;
+      return const SizedBox.shrink();
+    }
+    _bannedListStream ??=
+        _db.ref('group_banned/${widget.groupId}').onValue;
+    return StreamBuilder<DatabaseEvent>(
+      key: ValueKey(_bannedListStream),
+      stream: _bannedListStream,
+      builder: (context, snap) {
+        final raw = snap.data?.snapshot.value;
+        final uids = raw is Map
+            ? raw.keys.map((k) => k as String).toList()
+            : <String>[];
+        if (uids.isEmpty) return const SizedBox.shrink();
+
+        return _card(
+          Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              _sectionTitle('الممنوعون من الانضمام (${uids.length})'),
+              for (final uid in uids)
+                UserLive(
+                  uid: uid,
+                  builder: (context, u) => ListTile(
+                    leading: UserAvatar(user: u, openProfileOnTap: false),
+                    title: NameWithBadge(
+                      name: u.shownName,
+                      verified: u.verified, tier: u.tier, badgeHidden: u.badgeHidden,
+                      style: const TextStyle(fontSize: 16),
+                    ),
+                    subtitle: UsernameText(username: u.username),
+                    onTap: () => openUserProfile(context, uid),
+                    trailing: TextButton(
+                      onPressed: () => _unban(uid),
+                      child: const Text('السماح بالانضمام'),
+                    ),
+                  ),
+                ),
+              const SizedBox(height: 8),
+            ],
+          ),
+        );
+      },
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Directionality(
+      textDirection: TextDirection.rtl,
+      child: Scaffold(
+        extendBodyBehindAppBar: true,
+        appBar: AppBar(
+          backgroundColor: Colors.transparent,
+          surfaceTintColor: Colors.transparent,
+          elevation: 0,
+          scrolledUnderElevation: 0,
+          foregroundColor: Colors.white,
+          title: const Text(
+            'معلومات الجروب',
+            style: TextStyle(
+              color: Colors.white,
+              shadows: [Shadow(color: Colors.black54, blurRadius: 8)],
+            ),
+          ),
+        ),
+        body: StreamBuilder<DatabaseEvent>(
+          stream: _groupStream,
+          builder: (context, snap) {
+            if (!snap.hasData) {
+              return const Center(child: CircularProgressIndicator());
+            }
+            if (!snap.data!.snapshot.exists) {
+              return const Center(child: Text('هذا الجروب غير موجود'));
+            }
+            final g = GroupInfo.fromValue(
+                widget.groupId, snap.data!.snapshot.value);
+            _ownerUid = g.ownerUid;
+            _isPrivate = g.isPrivate;
+            if (g.code.isEmpty && _isOwner && !_codeRequested) {
+              _codeRequested = true;
+              ensureGroupCode(g.id);
+            }
+
+            return SingleChildScrollView(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  _header(g),
+                  _membershipAction(),
+                  if (_isOwner) _privacyCard(g),
+                  if (_canModerate) _requestsEntry(),
+                  if (_canModerate) _slowModeCard(),
+                  _members(),
+                  if (_isOwner)
+                    TextButton.icon(
+                      onPressed: _delete,
+                      style: TextButton.styleFrom(foregroundColor: Colors.red),
+                      icon: const Icon(Icons.delete_forever_rounded),
+                      label: const Text('حذف الجروب'),
+                    ),
+                  SizedBox(height: MediaQuery.of(context).padding.bottom + 24),
+                ],
+              ),
+            );
+          },
+        ),
+      ),
+    );
+  }
+}

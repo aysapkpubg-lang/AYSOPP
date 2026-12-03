@@ -1,0 +1,516 @@
+import 'dart:async';
+
+import 'package:firebase_database/firebase_database.dart';
+import 'package:flutter/material.dart';
+
+/// مدة بقاء الرسائل والإشعارات والبلاغات والملاحظات قبل حذفها تلقائياً (71 ساعة من وقت الإرسال في الخادم)
+const Duration kNoticeLifetime = Duration(hours: 71);
+
+/// ساعة الخادم: الفرق بين ساعة الجهاز وساعة قاعدة البيانات، حتى لا يتأثر الحذف بضبط ساعة الجهاز
+class ServerClock {
+  ServerClock._();
+
+  static int offset = 0;
+  static StreamSubscription<DatabaseEvent>? _sub;
+
+  static int now() => DateTime.now().millisecondsSinceEpoch + offset;
+
+  static void start() {
+    _sub ??= FirebaseDatabase.instance
+        .ref('.info/serverTimeOffset')
+        .onValue
+        .listen((e) {
+      final v = e.snapshot.value;
+      if (v is num) offset = v.toInt();
+    }, onError: (_) {});
+  }
+}
+
+/// نص العدّاد: أكثر من 99 يصبح 99+
+String unreadLabel(int n) => n > 99 ? '99+' : '$n';
+
+/// عدّادات الرسائل غير المقروءة للدردشات الخاصة والجروبات.
+/// المفتاح: c:<chatId> للخاص، g:<gid> للجروب.
+class Unread {
+  Unread._();
+
+  static final ValueNotifier<Map<String, int>> counts =
+      ValueNotifier<Map<String, int>>(const {});
+  static final ValueNotifier<int> total = ValueNotifier<int>(0);
+
+  static String? _uid;
+  static StreamSubscription<DatabaseEvent>? _chatsSub;
+  static StreamSubscription<DatabaseEvent>? _groupsSub;
+  static StreamSubscription<DatabaseEvent>? _readsSub;
+  static StreamSubscription<DatabaseEvent>? _clearedSub;
+  // محادثات علّمها المستخدم كغير مقروءة يدوياً
+  static StreamSubscription<DatabaseEvent>? _markedSub;
+  static Set<String> _marked = {};
+  static final Map<String, StreamSubscription<DatabaseEvent>> _msgSubs = {};
+  // أوقات الرسائل غير المقروءة لكل محادثة خاصة، لأن مسح السجل يغيّر العدد دون رسالة جديدة
+  static final Map<String, List<int>> _privateTimes = {};
+  static final Map<String, List<int>> _groupTimes = {};
+  static Map<String, int> _reads = {};
+  // وقت آخر مسح لسجل كل محادثة خاصة عندي
+  static Map<String, int> _cleared = {};
+  static Set<String> _groupIds = {};
+  static bool _readsLoaded = false;
+  static final Set<String> _markerRequested = {};
+
+  static void start(String uid) {
+    if (_uid == uid) return;
+    stop();
+    _uid = uid;
+    ServerClock.start();
+    final db = FirebaseDatabase.instance;
+
+    _chatsSub = db.ref('user_chats/$uid').onValue.listen((e) {
+      final raw = e.snapshot.value;
+      _sync('c', raw is Map ? raw.keys.map((k) => '$k').toSet() : <String>{});
+    }, onError: (_) {});
+
+    _groupsSub = db.ref('user_groups/$uid').onValue.listen((e) {
+      final raw = e.snapshot.value;
+      _groupIds =
+          raw is Map ? raw.keys.map((k) => '$k').toSet() : <String>{};
+      _sync('g', _groupIds);
+      _initMarkers();
+    }, onError: (_) {});
+
+    _markedSub = db.ref('chat_marked_unread/$uid').onValue.listen((e) {
+      final raw = e.snapshot.value;
+      _marked = raw is Map
+          ? {for (final en in raw.entries) if (en.value == true) '${en.key}'}
+          : <String>{};
+      _publish();
+    }, onError: (_) {});
+
+    // وقت آخر قراءة لكل جروب
+    _clearedSub = db.ref('chat_cleared/$uid').onValue.listen((e) {
+      final raw = e.snapshot.value;
+      _cleared = raw is Map
+          ? {
+              for (final en in raw.entries)
+                '${en.key}': en.value is int ? en.value as int : 0,
+            }
+          : <String, int>{};
+      _publish();
+    }, onError: (_) {});
+
+    // وقت آخر قراءة لكل جروب
+    _readsSub = db.ref('group_reads/$uid').onValue.listen((e) {
+      final raw = e.snapshot.value;
+      _reads = raw is Map
+          ? {
+              for (final en in raw.entries)
+                '${en.key}': en.value is int ? en.value as int : 0,
+            }
+          : <String, int>{};
+      _readsLoaded = true;
+      _initMarkers();
+      _publish();
+    }, onError: (_) {});
+  }
+
+  static void stop() {
+    _chatsSub?.cancel();
+    _groupsSub?.cancel();
+    _readsSub?.cancel();
+    _clearedSub?.cancel();
+    _markedSub?.cancel();
+    _chatsSub = _groupsSub = _readsSub = _clearedSub = _markedSub = null;
+    _marked = {};
+    for (final s in _msgSubs.values) {
+      s.cancel();
+    }
+    _msgSubs.clear();
+    _privateTimes.clear();
+    _groupTimes.clear();
+    _reads = {};
+    _cleared = {};
+    _groupIds = {};
+    _readsLoaded = false;
+    _markerRequested.clear();
+    _uid = null;
+    counts.value = const {};
+    total.value = 0;
+  }
+
+  // جروب ليس له وقت قراءة بعد: نبدأ العدّ من الآن حتى لا تظهر الرسائل القديمة كلها كغير مقروءة
+  static void _initMarkers() {
+    final uid = _uid;
+    if (uid == null || !_readsLoaded) return;
+    for (final gid in _groupIds) {
+      if (_reads.containsKey(gid) || !_markerRequested.add(gid)) continue;
+      markGroupRead(gid);
+    }
+  }
+
+  /// تعليم الجروب كمقروء الآن
+  static void markGroupRead(String gid) {
+    final uid = _uid;
+    if (uid == null) return;
+    FirebaseDatabase.instance
+        .ref('group_reads/$uid/$gid')
+        .set(ServerValue.timestamp)
+        .catchError((_) {});
+  }
+
+  static void _sync(String kind, Set<String> ids) {
+    final uid = _uid;
+    if (uid == null) return;
+    final prefix = '$kind:';
+    for (final k
+        in _msgSubs.keys.where((k) => k.startsWith(prefix)).toList()) {
+      if (!ids.contains(k.substring(2))) {
+        _msgSubs.remove(k)?.cancel();
+        _privateTimes.remove(k);
+        _groupTimes.remove(k);
+      }
+    }
+    final db = FirebaseDatabase.instance;
+    for (final id in ids) {
+      final key = '$prefix$id';
+      if (_msgSubs.containsKey(key)) continue;
+      final ref = kind == 'c'
+          ? db.ref('chats/$id/messages')
+          : db.ref('group_messages/$id');
+      _msgSubs[key] = ref
+          .orderByChild('time')
+          .limitToLast(100)
+          .onValue
+          .listen((e) => _onMessages(kind, key, e.snapshot.value, uid),
+              onError: (_) {});
+    }
+    _publish();
+  }
+
+  static void _onMessages(String kind, String key, Object? raw, String uid) {
+    final cutoff = ServerClock.now() - kNoticeLifetime.inMilliseconds;
+    if (kind == 'c') {
+      final times = <int>[];
+      if (raw is Map) {
+        for (final v in raw.values) {
+          if (v is! Map || v['sender'] == uid || v['seen'] == true) continue;
+          final t = v['time'];
+          if (t is int && t > cutoff) times.add(t);
+        }
+      }
+      _privateTimes[key] = times;
+    } else {
+      final times = <int>[];
+      if (raw is Map) {
+        for (final v in raw.values) {
+          if (v is! Map || v['sender'] == uid) continue;
+          final t = v['time'];
+          if (t is int && t > cutoff) times.add(t);
+        }
+      }
+      _groupTimes[key] = times;
+    }
+    _publish();
+  }
+
+  static void _publish() {
+    final out = <String, int>{};
+    var sum = 0;
+    _privateTimes.forEach((k, times) {
+      // الرسائل الأقدم من مسح السجل عندي لا تُحسب
+      final cut = _cleared[k.substring(2)] ?? 0;
+      final n = times.where((t) => t > cut).length;
+      if (n > 0) {
+        out[k] = n;
+        sum += n;
+      }
+    });
+    // محادثة مُعلَّمة يدوياً بلا رسائل غير مقروءة تظهر بعداد 1
+    for (final id in _marked) {
+      final key = 'c:$id';
+      if (out.containsKey(key)) continue;
+      out[key] = 1;
+      sum += 1;
+    }
+    if (_readsLoaded) {
+      _groupTimes.forEach((k, times) {
+        final readTs = _reads[k.substring(2)];
+        if (readTs == null) return;
+        final n = times.where((t) => t > readTs).length;
+        if (n > 0) {
+          out[k] = n;
+          sum += n;
+        }
+      });
+    }
+    counts.value = out;
+    total.value = sum;
+  }
+}
+
+/// شارة عدد الرسائل غير المقروءة بجانب اسم المستخدم أو الجروب
+class UnreadBadge extends StatelessWidget {
+  /// c:<chatId> أو g:<gid>
+  final String id;
+
+  const UnreadBadge({super.key, required this.id});
+
+  @override
+  Widget build(BuildContext context) {
+    return ValueListenableBuilder<Map<String, int>>(
+      valueListenable: Unread.counts,
+      builder: (context, map, _) {
+        final n = map[id] ?? 0;
+        if (n <= 0) return const SizedBox.shrink();
+        return Container(
+          constraints: const BoxConstraints(minWidth: 22, minHeight: 22),
+          padding: const EdgeInsets.symmetric(horizontal: 6),
+          decoration: BoxDecoration(
+            color: Theme.of(context).colorScheme.primary,
+            borderRadius: BorderRadius.circular(11),
+          ),
+          child: Center(
+            widthFactor: 1,
+            heightFactor: 1,
+            child: Text(
+              unreadLabel(n),
+              style: TextStyle(
+                color: Theme.of(context).colorScheme.onPrimary,
+                fontSize: 12,
+                fontWeight: FontWeight.bold,
+              ),
+            ),
+          ),
+        );
+      },
+    );
+  }
+}
+
+/// إشعار واحد: alert تنبيه (أصفر)، warning تحذير (أحمر)، info إشعار (أخضر)
+class NoticeData {
+  final String id;
+  final String type;
+  final String title;
+  final String text;
+  final int time;
+
+  /// معرّف صاحب الحدث (لإشعار المتابعة: من تابعك)
+  final String? fromUid;
+
+  const NoticeData({
+    required this.id,
+    required this.type,
+    this.title = '',
+    required this.text,
+    required this.time,
+    this.fromUid,
+  });
+
+  /// إشعار متابعة جديدة (يظهر بصورة المتابِع وزر رد المتابعة)
+  bool get isFollow => type == 'follow' && fromUid != null;
+
+  Color get color => noticeColor(type);
+  String get label => noticeLabel(type);
+  IconData get icon => noticeIcon(type);
+}
+
+Color noticeColor(String type) {
+  switch (type) {
+    case 'alert':
+      return const Color(0xFFFFC107);
+    case 'warning':
+      return const Color(0xFFE53935);
+    case 'update':
+      return const Color(0xFF1E88E5);
+    default:
+      return const Color(0xFF43A047);
+  }
+}
+
+String noticeLabel(String type) {
+  switch (type) {
+    case 'alert':
+      return 'تنبيه';
+    case 'warning':
+      return 'تحذير';
+    case 'update':
+      return 'تحديث الإصدار';
+    default:
+      return 'إشعار';
+  }
+}
+
+IconData noticeIcon(String type) {
+  switch (type) {
+    case 'alert':
+      return Icons.error_outline;
+    case 'warning':
+      return Icons.warning_amber_rounded;
+    case 'update':
+      return Icons.system_update_outlined;
+    default:
+      return Icons.notifications_none;
+  }
+}
+
+/// نص «منذ ...» لوقت بالملّي ثانية
+String timeAgo(int ms) {
+  final diff = DateTime.now().millisecondsSinceEpoch - ms;
+  final mins = diff ~/ Duration.millisecondsPerMinute;
+  if (mins < 1) return 'الآن';
+  if (mins < 60) return 'منذ $mins د';
+  final hours = mins ~/ 60;
+  if (hours < 24) return 'منذ $hours س';
+  return 'منذ ${hours ~/ 24} يوم';
+}
+
+/// إشعارات المستخدم: العامة للجميع + الموجّهة له، مع عدد غير المقروء
+class Notices {
+  Notices._();
+
+  static final ValueNotifier<int> unread = ValueNotifier<int>(0);
+  static final ValueNotifier<List<NoticeData>> items =
+      ValueNotifier<List<NoticeData>>(const []);
+
+  static String? _uid;
+  static StreamSubscription<DatabaseEvent>? _allSub;
+  static StreamSubscription<DatabaseEvent>? _mineSub;
+  static StreamSubscription<DatabaseEvent>? _readsSub;
+  static StreamSubscription<DatabaseEvent>? _followSub;
+  static Timer? _tick;
+  static List<NoticeData> _all = [];
+  static List<NoticeData> _mine = [];
+  static List<NoticeData> _follows = [];
+  static Set<String> _reads = {};
+
+  static void start(String uid) {
+    if (_uid == uid) return;
+    stop();
+    _uid = uid;
+    ServerClock.start();
+    final db = FirebaseDatabase.instance;
+
+    _allSub = db.ref('notifications_all').limitToLast(100).onValue.listen((e) {
+      _all = _parse(e.snapshot.value);
+      // حذف الإشعارات العامة المنتهية (تسمح القواعد لأي مستخدم بحذف المنتهي فقط)
+      final cutoff = _cutoff();
+      for (final n in _all.where((n) => n.time <= cutoff)) {
+        db.ref('notifications_all/${n.id}').remove().catchError((_) {});
+      }
+      _rebuild();
+    }, onError: (_) {});
+
+    _mineSub = db.ref('user_notifications/$uid').onValue.listen((e) {
+      _mine = _parse(e.snapshot.value);
+      // حذف إشعاراتي المنتهية (أقدم من 3 أيام)
+      final cutoff = _cutoff();
+      for (final n in _mine.where((n) => n.time <= cutoff)) {
+        db.ref('user_notifications/$uid/${n.id}').remove().catchError((_) {});
+      }
+      _rebuild();
+    }, onError: (_) {});
+
+    _readsSub = db.ref('notif_reads/$uid').onValue.listen((e) {
+      final raw = e.snapshot.value;
+      _reads = raw is Map ? raw.keys.map((k) => '$k').toSet() : <String>{};
+      _rebuild();
+    }, onError: (_) {});
+
+    // من تابعني: follow_notifs/<أنا>/<المتابِع> = {time}
+    _followSub = db.ref('follow_notifs/$uid').onValue.listen((e) {
+      final raw = e.snapshot.value;
+      final out = <NoticeData>[];
+      final cutoff = _cutoff();
+      if (raw is Map) {
+        for (final en in raw.entries) {
+          final v = en.value;
+          final t = v is Map ? v['time'] : null;
+          if (t is! int) continue;
+          if (t <= cutoff) {
+            // المنتهي: أنا صاحب العقدة فأحذفه
+            db.ref('follow_notifs/$uid/${en.key}').remove().catchError((_) {});
+            continue;
+          }
+          out.add(NoticeData(
+            id: 'f_${en.key}_$t',
+            type: 'follow',
+            text: '',
+            time: t,
+            fromUid: '${en.key}',
+          ));
+        }
+      }
+      _follows = out;
+      _rebuild();
+    }, onError: (_) {});
+
+    // إخفاء المنتهي أثناء بقاء التطبيق مفتوحاً
+    _tick = Timer.periodic(const Duration(minutes: 5), (_) => _rebuild());
+  }
+
+  static void stop() {
+    _allSub?.cancel();
+    _mineSub?.cancel();
+    _readsSub?.cancel();
+    _followSub?.cancel();
+    _allSub = _mineSub = _readsSub = _followSub = null;
+    _tick?.cancel();
+    _tick = null;
+    _all = [];
+    _mine = [];
+    _follows = [];
+    _reads = {};
+    _uid = null;
+    items.value = const [];
+    unread.value = 0;
+  }
+
+  static int _cutoff() => ServerClock.now() - kNoticeLifetime.inMilliseconds;
+
+  static List<NoticeData> _parse(Object? raw) {
+    if (raw is! Map) return [];
+    final now = DateTime.now().millisecondsSinceEpoch;
+    final out = <NoticeData>[];
+    for (final e in raw.entries) {
+      final v = e.value;
+      if (v is! Map) continue;
+      final t = v['time'];
+      out.add(NoticeData(
+        id: '${e.key}',
+        type: '${v['type'] ?? 'info'}',
+        title: '${v['title'] ?? ''}',
+        text: '${v['text'] ?? ''}',
+        time: t is int ? t : now,
+      ));
+    }
+    return out;
+  }
+
+  static void _rebuild() {
+    final cutoff = _cutoff();
+    final merged = [..._all, ..._mine, ..._follows]
+        .where((n) => n.time > cutoff)
+        .toList()
+      ..sort((a, b) => b.time.compareTo(a.time));
+    items.value = merged;
+    unread.value = merged.where((n) => !_reads.contains(n.id)).length;
+  }
+
+  static bool isUnread(String id) => !_reads.contains(id);
+
+  /// تعليم كل الإشعارات الظاهرة كمقروءة
+  static Future<void> markAllRead() =>
+      markRead(items.value.map((n) => n.id));
+
+  /// تعليم إشعارات محددة كمقروءة
+  static Future<void> markRead(Iterable<String> wanted) async {
+    final uid = _uid;
+    if (uid == null) return;
+    final ids = wanted.where((id) => !_reads.contains(id)).toList();
+    if (ids.isEmpty) return;
+    try {
+      await FirebaseDatabase.instance
+          .ref('notif_reads/$uid')
+          .update({for (final id in ids) id: true});
+    } catch (_) {}
+  }
+}

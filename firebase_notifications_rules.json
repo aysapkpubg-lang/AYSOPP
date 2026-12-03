@@ -1,0 +1,37 @@
+{
+  "notifications_all": {
+    ".read": "auth != null",
+    ".indexOn": ["time"],
+    "$nid": {
+      ".write": "auth != null && auth.token.email == 'ays.apk.pubg@gmail.com' && auth.token.email_verified == true",
+      ".validate": "newData.hasChildren(['type', 'title', 'text', 'time']) && newData.child('time').val() == now",
+      "type": { ".validate": "newData.isString() && (newData.val() == 'alert' || newData.val() == 'warning' || newData.val() == 'info')" },
+      "title": { ".validate": "newData.isString() && newData.val().length > 0 && newData.val().length <= 80" },
+      "text": { ".validate": "newData.isString() && newData.val().length > 0 && newData.val().length <= 500" },
+      "time": { ".validate": "newData.isNumber()" },
+      "$other": { ".validate": false }
+    }
+  },
+  "user_notifications": {
+    "$uid": {
+      ".read": "auth != null && auth.uid == $uid",
+      ".indexOn": ["time"],
+      "$nid": {
+        ".write": "auth != null && ((auth.token.email == 'ays.apk.pubg@gmail.com' && auth.token.email_verified == true && (!data.exists() || !newData.exists())) || (auth.uid == $uid && !newData.exists()))",
+        ".validate": "newData.hasChildren(['type', 'title', 'text', 'time']) && newData.child('time').val() == now && root.child('users').child($uid).exists()",
+        "type": { ".validate": "newData.isString() && (newData.val() == 'alert' || newData.val() == 'warning' || newData.val() == 'info')" },
+        "title": { ".validate": "newData.isString() && newData.val().length > 0 && newData.val().length <= 80" },
+        "text": { ".validate": "newData.isString() && newData.val().length > 0 && newData.val().length <= 500" },
+        "time": { ".validate": "newData.isNumber()" },
+        "$other": { ".validate": false }
+      }
+    }
+  },
+  "notif_reads": {
+    "$uid": {
+      ".read": "auth != null && auth.uid == $uid",
+      ".write": "auth != null && auth.uid == $uid",
+      "$nid": { ".validate": "newData.isBoolean() && newData.val() == true" }
+    }
+  }
+}

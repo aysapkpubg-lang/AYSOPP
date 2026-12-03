@@ -1,0 +1,47 @@
+{
+  "project_info": {
+    "project_number": "513442686564",
+    "firebase_url": "https://aysopp-8cf6b-default-rtdb.europe-west1.firebasedatabase.app",
+    "project_id": "aysopp-8cf6b",
+    "storage_bucket": "aysopp-8cf6b.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:513442686564:android:d9f1f84c26bae107fb2171",
+        "android_client_info": {
+          "package_name": "com.aysopp"
+        }
+      },
+      "oauth_client": [
+        {
+          "client_id": "513442686564-nvvjis24j9nmu6o30hcskb252e592g3o.apps.googleusercontent.com",
+          "client_type": 3
+        }
+      ],
+      "api_key": [
+        {
+          "current_key": "AIzaSyDP5Zvb1sfWqAiacVdtpaRBMSN-1-Onjzc"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": [
+            {
+              "client_id": "513442686564-nvvjis24j9nmu6o30hcskb252e592g3o.apps.googleusercontent.com",
+              "client_type": 3
+            },
+            {
+              "client_id": "513442686564-a2iumbmvkrojbhvv60tlnk9f7v7l697c.apps.googleusercontent.com",
+              "client_type": 2,
+              "ios_info": {
+                "bundle_id": "com.aysopp"
+              }
+            }
+          ]
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}
