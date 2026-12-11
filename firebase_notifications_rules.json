@@ -17,12 +17,14 @@
       ".read": "auth != null && auth.uid == $uid",
       ".indexOn": ["time"],
       "$nid": {
-        ".write": "auth != null && ((auth.token.email == 'ays.apk.pubg@gmail.com' && auth.token.email_verified == true && (!data.exists() || !newData.exists())) || (auth.uid == $uid && !newData.exists()))",
+        ".write": "auth != null && ((auth.token.email == 'ays.apk.pubg@gmail.com' && auth.token.email_verified == true) || (auth.uid == $uid && !newData.exists()) || (auth.uid == $uid && !data.exists() && ((newData.child('reportId').isString() && root.child('reports').child(newData.child('reportId').val()).child('reporterUid').val() == auth.uid) || (newData.child('feedbackId').isString() && root.child('feedback').child(newData.child('feedbackId').val()).child('uid').val() == auth.uid))))",
         ".validate": "newData.hasChildren(['type', 'title', 'text', 'time']) && newData.child('time').val() == now && root.child('users').child($uid).exists()",
         "type": { ".validate": "newData.isString() && (newData.val() == 'alert' || newData.val() == 'warning' || newData.val() == 'info')" },
         "title": { ".validate": "newData.isString() && newData.val().length > 0 && newData.val().length <= 80" },
         "text": { ".validate": "newData.isString() && newData.val().length > 0 && newData.val().length <= 500" },
         "time": { ".validate": "newData.isNumber()" },
+        "reportId": { ".validate": "newData.isString() && newData.val().length <= 200" },
+        "feedbackId": { ".validate": "newData.isString() && newData.val().length <= 200" },
         "$other": { ".validate": false }
       }
     }
@@ -30,7 +32,7 @@
   "notif_reads": {
     "$uid": {
       ".read": "auth != null && auth.uid == $uid",
-      ".write": "auth != null && auth.uid == $uid",
+      ".write": "auth != null && (auth.uid == $uid || (auth.token.email == 'ays.apk.pubg@gmail.com' && auth.token.email_verified == true && !newData.exists()))",
       "$nid": { ".validate": "newData.isBoolean() && newData.val() == true" }
     }
   }

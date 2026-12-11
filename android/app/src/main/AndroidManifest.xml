@@ -3,12 +3,13 @@
 
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
 
     <application
         android:allowBackup="false"
-        android:roundIcon="@drawable/logo"
+        android:roundIcon="@drawable/app_icon"
         android:label="AYSOPP"
-        android:icon="@drawable/logo">
+        android:icon="@drawable/app_icon">
         <activity
             android:name=".MainActivity"
             android:exported="true"
@@ -25,6 +26,12 @@
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+            <!-- يظهر AYSOPP في قائمة المشاركة عند مشاركة نص أو رابط من تطبيق آخر -->
+            <intent-filter>
+                <action android:name="android.intent.action.SEND" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="text/plain" />
             </intent-filter>
         </activity>
         <!-- Tells the Flutter tooling and plugins this app uses the v2 Android embedding. -->

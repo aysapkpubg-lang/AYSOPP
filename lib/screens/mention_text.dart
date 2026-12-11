@@ -2,9 +2,7 @@ import 'package:firebase_database/firebase_database.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'user_profile_screen.dart';
-
-// يلتقط @username (أحرف إنجليزية وأرقام و _ فقط، مثل شروط اسم المستخدم)
-final RegExp _mentionPattern = RegExp(r'@([A-Za-z0-9_]+)');
+import 'text_format.dart';
 
 /// نص يحوّل أي @username إلى رابط أزرق، وعند الضغط عليه يفتح حساب المستخدم.
 /// يُستخدم بدل Text في الرسائل والإشعارات والملاحظات.
@@ -14,12 +12,16 @@ class MentionText extends StatefulWidget {
   final TextDirection? textDirection;
   final TextAlign? textAlign;
 
+  /// معرّف الرسالة: يُستخدم لحفظ حالة كشف النص المخفي
+  final String? scope;
+
   const MentionText(
     this.text, {
     super.key,
     this.style,
     this.textDirection,
     this.textAlign,
+    this.scope,
   });
 
   @override
@@ -71,7 +73,7 @@ class _MentionTextState extends State<MentionText> {
     _clearRecognizers();
 
     final text = widget.text;
-    if (!text.contains('@')) {
+    if (!hasRichMarkers(text)) {
       return Text(
         text,
         style: widget.style,
@@ -90,25 +92,22 @@ class _MentionTextState extends State<MentionText> {
     final linkColor =
         onDark ? const Color(0xFF6CB8FF) : const Color(0xFF1565C0);
 
-    final spans = <InlineSpan>[];
-    int last = 0;
-    for (final m in _mentionPattern.allMatches(text)) {
-      if (m.start > last) {
-        spans.add(TextSpan(text: text.substring(last, m.start)));
-      }
-      final username = m.group(1)!;
-      final recognizer = TapGestureRecognizer()..onTap = () => _open(username);
-      _recognizers.add(recognizer);
-      spans.add(TextSpan(
-        text: m.group(0),
-        style: TextStyle(color: linkColor, fontWeight: FontWeight.w600),
-        recognizer: recognizer,
-      ));
-      last = m.end;
-    }
-    if (last < text.length) {
-      spans.add(TextSpan(text: text.substring(last)));
-    }
+    final spans = formattedSpans(
+      text,
+      codeBackground: textColor.withValues(alpha: 0.14),
+      scope: widget.scope,
+      style: widget.style,
+      mention: (username) {
+        final recognizer = TapGestureRecognizer()
+          ..onTap = () => _open(username);
+        _recognizers.add(recognizer);
+        return TextSpan(
+          text: '@$username',
+          style: TextStyle(color: linkColor, fontWeight: FontWeight.w600),
+          recognizer: recognizer,
+        );
+      },
+    );
 
     return Text.rich(
       TextSpan(style: widget.style, children: spans),

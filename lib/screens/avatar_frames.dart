@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 
 import 'engraved_avatar_frame.dart';
+import 'icy_avatar_frame.dart';
+import 'nature_avatar_frame.dart';
 import 'neon_orbit_avatar_frame.dart';
 import 'pharaonic_avatar_frame.dart';
 import 'platinum_avatar_frame.dart';
@@ -16,6 +18,8 @@ double? avatarFrameInset(String? id) {
     case 'engraved':
     case 'pharaonic':
     case 'neon_orbit':
+    case 'nature':
+    case 'icy':
       return 0.16;
   }
   return null;
@@ -32,6 +36,10 @@ Widget? buildAvatarFrame(String? id, double size, Widget child) {
       return PharaonicAvatarFrame(size: size, child: child);
     case 'neon_orbit':
       return NeonOrbitAvatarFrame(size: size, child: child);
+    case 'nature':
+      return NatureAvatarFrame(size: size, child: child);
+    case 'icy':
+      return IcyAvatarFrame(size: size, child: child);
   }
   return null;
 }

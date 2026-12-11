@@ -1,14 +1,22 @@
+import 'dart:async';
+
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_database/firebase_database.dart';
 import 'package:flutter/material.dart';
 import 'motion.dart';
+import 'achievements.dart';
+import 'social_links.dart';
+import 'bio_card.dart';
 import 'chat_screen.dart';
 import 'edit_profile_screen.dart';
 import 'follows.dart';
 import 'presence.dart';
+import 'contact_aliases.dart';
 import 'profile_widgets.dart';
+import 'profile_visitors.dart';
 import 'reports.dart';
 import 'social_actions.dart';
+import 'streaks.dart';
 import 'user_widgets.dart';
 
 /// يفتح الملف الشخصي لأي مستخدم (يُستخدم في كل مكان في التطبيق)
@@ -75,6 +83,13 @@ class UserProfileScreen extends StatelessWidget {
             mainAxisSize: MainAxisSize.min,
             children: [
               ListTile(
+                leading: const Icon(Icons.badge_rounded, color: Color(0xFF7E57C2)),
+                title: Text(ContactAliases.hasAlias(uid)
+                    ? 'تعديل الاسم المستعار'
+                    : 'اسم مستعار'),
+                onTap: () => Navigator.pop(ctx, 'alias'),
+              ),
+              ListTile(
                 leading: const Icon(Icons.flag_rounded, color: Colors.orange),
                 title: const Text('إبلاغ عن المستخدم'),
                 onTap: () => Navigator.pop(ctx, 'report'),
@@ -97,6 +112,7 @@ class UserProfileScreen extends StatelessWidget {
       ),
     );
     if (!context.mounted) return;
+    if (choice == 'alias') showContactAliasDialog(context, uid, name);
     if (choice == 'report') reportUser(context, uid);
     if (choice == 'block') _toggleBlock(context, name, blocked);
   }
@@ -177,6 +193,7 @@ class UserProfileScreen extends StatelessWidget {
                 avatarBadge: isMe ? null : _onlineDot(),
                 chips: [
                   if (!isMe) _statusChip(),
+                  if (!isMe) _StreakChip(myUid: myUid, uid: uid),
                   if (user.verified)
                     const ProfileChip(
                       icon: Icons.verified_rounded,
@@ -213,6 +230,11 @@ class UserProfileScreen extends StatelessWidget {
                         fromChat: fromChat,
                       ),
               ),
+              BioCard(key: ValueKey('bio$uid'), uid: uid, editable: isMe),
+              SocialLinksCard(
+                  key: ValueKey('links$uid'), uid: uid, editable: isMe),
+              AchievementsCard(key: ValueKey('ach$uid'), uid: uid),
+              if (!isMe) VisitRecorder(key: ValueKey('visit$uid'), uid: uid),
             ],
           ),
         );
@@ -262,6 +284,65 @@ class UserProfileScreen extends StatelessWidget {
                 },
               ),
       ),
+    );
+  }
+}
+
+/// شريحة الستريك مع هذا الشخص بجانب شارة التوثيق.
+/// تظهر بنفس شروط شارة المحادثة: بعد 3 أيام متتالية، أو فوراً إن فعّلها المطور.
+class _StreakChip extends StatefulWidget {
+  final String myUid;
+  final String uid;
+
+  const _StreakChip({required this.myUid, required this.uid});
+
+  @override
+  State<_StreakChip> createState() => _StreakChipState();
+}
+
+class _StreakChipState extends State<_StreakChip> {
+  late final String _chatId = ([widget.myUid, widget.uid]..sort()).join('_');
+  Timer? _timer;
+
+  @override
+  void initState() {
+    super.initState();
+    StreakClock.ensure();
+    // تحديث الحالة كل دقيقة (انقطاع الستريك بمرور الوقت)
+    _timer = Timer.periodic(const Duration(minutes: 1), (_) {
+      if (mounted) setState(() {});
+    });
+  }
+
+  @override
+  void dispose() {
+    _timer?.cancel();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return StreamBuilder<DatabaseEvent>(
+      stream: FirebaseDatabase.instance.ref('streak_allow/$_chatId').onValue,
+      builder: (context, allowSnap) {
+        final forced = allowSnap.data?.snapshot.value == true;
+        return StreamBuilder<DatabaseEvent>(
+          stream: FirebaseDatabase.instance.ref('chat_streaks/$_chatId').onValue,
+          builder: (context, snap) {
+            final st = StreakState.from(snap.data?.snapshot.value);
+            final now = StreakClock.now();
+            if (st == null) return const SizedBox.shrink();
+            if (!(st.visible(now) || (forced && st.alive(now)))) {
+              return const SizedBox.shrink();
+            }
+            return ProfileChip(
+              icon: Icons.local_fire_department_rounded,
+              text: '${st.count} يوم ستريك',
+              color: const Color(0xFFFF7A1A),
+            );
+          },
+        );
+      },
     );
   }
 }

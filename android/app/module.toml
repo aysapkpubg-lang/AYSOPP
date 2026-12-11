@@ -44,7 +44,7 @@ java = ["src/test/java", "src/test/kotlin"]
 resources = ["src/test/resources"]
 
 [dependencies]
-implementation = ["com.google.firebase:firebase-messaging:24.1.2", { module = "firebase_auth" }, { module = "firebase_core" }, { module = "firebase_database" }, { module = "flutter_plugin_android_lifecycle" }, { module = "flutter_secure_storage" }, { module = "image_picker_android" }, { module = "package_info_plus" }, { module = "path_provider_android" }, { module = "url_launcher_android" }]
+implementation = ["com.google.firebase:firebase-messaging:24.1.2", "com.google.android.gms:play-services-auth:21.0.0", "androidx.collection:collection:1.4.2", "androidx.collection:collection-jvm:1.4.2", { module = "firebase_auth" }, { module = "firebase_core" }, { module = "firebase_database" }, { module = "flutter_plugin_android_lifecycle" }, { module = "flutter_secure_storage" }, { module = "google_sign_in_android" }, { module = "image_picker_android" }, { module = "package_info_plus" }, { module = "path_provider_android" }, { module = "url_launcher_android" }]
 
 [dependencies.debug]
 implementation = ["io.flutter:flutter_embedding_debug:1.0.0-89c39edfdfae2949f6806e4a315c0c08522238b7"]
@@ -57,10 +57,16 @@ namespace = "com.aysopp"
 applicationId = "com.aysopp"
 compileSdk = 36
 minSdk = 26
-targetSdk = 36
-versionCode = 1
-versionName = "1.0.4"
+targetSdk = 30
+manifest = "src/main/AndroidManifest.xml"
+versionCode = 30004
+versionName = "1.0.6"
+isApplication = true
+manifestPlaceholders = []
+buildConfigFields = []
+buildTypes = [{ name = "debug", debuggable = true, minifyEnabled = false, shrinkResources = false, signingConfig = "aysopp-key" }, { name = "release", debuggable = false, minifyEnabled = false, shrinkResources = false, proguardFiles = ["proguard-android-optimize.txt", "proguard-rules.pro"], signingConfig = "aysopp-key" }]
 nonTransitiveRClass = false
+coreLibraryDesugaringEnabled = false
 
 [flutter]
 source = "../.."

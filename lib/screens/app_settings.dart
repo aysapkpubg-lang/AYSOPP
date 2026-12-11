@@ -9,6 +9,12 @@ class AppSettings {
   /// الوضع الداكن هو الافتراضي
   static final ValueNotifier<bool> darkMode = ValueNotifier(true);
 
+  /// وضع الدردشة: 'chat' (الافتراضي) أو 'chat_pm'
+  static final ValueNotifier<String> chatMode = ValueNotifier('chat');
+
+  /// مفتاح إظهار وضع CHAT PM. مخفي حالياً، والكود باقٍ لإعادة تفعيله لاحقاً
+  static const bool chatPmEnabled = false;
+
   /// القيم المحمّلة في الذاكرة
   static Map<String, dynamic> values = {};
 
@@ -31,11 +37,20 @@ class AppSettings {
   }
 
   /// يُستدعى عند تسجيل الدخول أو الخروج
+  static String? _loadedUid;
+
   static Future<void> load() async {
+    // عند تغيّر الحساب لا نُبقي إعدادات الحساب السابق في الذاكرة
+    final uid = FirebaseAuth.instance.currentUser?.uid;
+    if (uid != _loadedUid) {
+      values = {};
+      _loadedUid = uid;
+    }
     final ref = _ref();
     if (ref == null) {
       values = {};
       darkMode.value = true;
+      chatMode.value = 'chat';
       return;
     }
     try {
@@ -45,12 +60,17 @@ class AppSettings {
       // عند فشل القراءة نبقي القيم السابقة، حتى لا تتعطل خصوصية الإخفاء
     }
     darkMode.value = values['theme'] != 'light';
+    chatMode.value =
+        chatPmEnabled && values['chat_mode'] == 'chat_pm' ? 'chat_pm' : 'chat';
   }
 
   /// يحفظ قيمة واحدة ويطبّقها فوراً في الذاكرة
   static Future<void> set(String key, Object value) async {
     values[key] = value;
     if (key == 'theme') darkMode.value = value == 'dark';
+    if (key == 'chat_mode') {
+      chatMode.value = value == 'chat_pm' ? 'chat_pm' : 'chat';
+    }
     final ref = _ref();
     if (ref != null) await ref.child(key).set(value);
   }

@@ -21,16 +21,19 @@ class Presence {
     await FirebaseDatabase.instance
         .ref('presence/${user.uid}')
         .set(_payload(online: fg));
+    await _lastSeenRef(user.uid).set(ServerValue.timestamp);
   }
+
+  // آخر ظهور في عقدة مستقلة: لها قواعد خصوصية مستقلة (إخفاء واستثناءات)
+  static DatabaseReference _lastSeenRef(String uid) =>
+      FirebaseDatabase.instance.ref('last_seen/$uid');
 
   // ما يُكتب في presence/<uid> بحسب إعدادات الخصوصية
   static Map<String, Object?> _payload({required bool online}) {
     final hideOnline = AppSettings.flag('hide_online');
-    final hideLastSeen = AppSettings.flag('hide_last_seen');
+    // آخر ظهور لا يُكتب هنا، بل في last_seen/<uid>
     return {
       'online': online && !hideOnline,
-      // عند إخفاء آخر ظهور لا نكتب الوقت أصلاً
-      if (!hideLastSeen) 'lastSeen': ServerValue.timestamp,
     };
   }
 
@@ -48,8 +51,10 @@ class Presence {
       await AppSettings.load();
       // عند انقطاع الاتصال يصبح المستخدم غير متصل تلقائياً
       await myRef.onDisconnect().set(_payload(online: false));
+      await _lastSeenRef(user.uid).onDisconnect().set(ServerValue.timestamp);
       // الاتصال وحده لا يعني الحضور: نكتب "متصل" فقط إذا كان التطبيق في المقدمة
       await myRef.set(_payload(online: _foreground));
+      await _lastSeenRef(user.uid).set(ServerValue.timestamp);
     });
     WidgetsBinding.instance.removeObserver(_lifecycle);
     WidgetsBinding.instance.addObserver(_lifecycle);
@@ -72,6 +77,7 @@ class Presence {
       await FirebaseDatabase.instance
           .ref('presence/${user.uid}')
           .set(_payload(online: false));
+      await _lastSeenRef(user.uid).set(ServerValue.timestamp);
     }
   }
 }

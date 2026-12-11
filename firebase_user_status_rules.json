@@ -1,0 +1,21 @@
+{
+  "_comment": "أضف عقدة user_status داخل \"rules\" في Firebase (لا تحذف أي عقدة موجودة). كل مستخدم يكتب حالته فقط، والجميع يقرؤها.",
+  "user_status": {
+    "$uid": {
+      ".read": "auth != null",
+      ".write": "auth != null && auth.uid == $uid",
+      "mode": {
+        ".validate": "newData.isString() && (newData.val() == 'busy' || newData.val() == 'away')"
+      },
+      "enabled": {
+        ".validate": "newData.isBoolean()"
+      },
+      "autoReply": {
+        ".validate": "newData.isString() && newData.val().length <= 200"
+      },
+      "$other": {
+        ".validate": false
+      }
+    }
+  }
+}

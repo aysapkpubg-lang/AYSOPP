@@ -155,6 +155,7 @@ class ProfileHeader extends StatelessWidget {
                             user: user,
                             radius: r - 7,
                             openProfileOnTap: false,
+                            previewOnLongPress: false,
                           ),
                         ),
                       ),
@@ -176,8 +177,7 @@ class ProfileHeader extends StatelessWidget {
             child: NameWithBadge(
               name: user.shownName,
               verified: user.verified,
-              tier: user.tier,
-              badgeHidden: user.badgeHidden,
+              nameColor: user.nameTint,
               badgeSize: 22,
               style: const TextStyle(fontSize: 26, fontWeight: FontWeight.w800),
             ),

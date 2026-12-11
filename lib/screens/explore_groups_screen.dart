@@ -4,7 +4,9 @@ import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_database/firebase_database.dart';
 import 'package:flutter/material.dart';
 
+import 'group_categories.dart';
 import 'group_chat_screen.dart';
+import 'group_invites.dart';
 import 'groups.dart';
 
 /// جروب عام كما هو في الفهرس public_groups/<gid>
@@ -12,11 +14,13 @@ class PublicGroup {
   final String id;
   final String name;
   final String description;
+  final String category;
 
   const PublicGroup({
     required this.id,
     required this.name,
     required this.description,
+    this.category = kDefaultCategory,
   });
 
   String get shownName => name.isEmpty ? 'جروب' : name;
@@ -27,6 +31,7 @@ class PublicGroup {
       id: id,
       name: '${m['name'] ?? ''}'.trim(),
       description: '${m['description'] ?? ''}'.trim(),
+      category: '${m['category'] ?? kDefaultCategory}',
     );
   }
 }
@@ -54,6 +59,8 @@ class _ExploreGroupsScreenState extends State<ExploreGroupsScreen> {
   bool _loaded = false;
   bool _failed = false;
   String _query = '';
+  // التصنيف المختار للتصفية، وnull يعني الكل
+  String? _category;
 
   @override
   void initState() {
@@ -88,12 +95,43 @@ class _ExploreGroupsScreenState extends State<ExploreGroupsScreen> {
 
   List<PublicGroup> get _visible {
     final q = _query.trim().toLowerCase();
-    if (q.isEmpty) return _groups;
-    return _groups
-        .where((g) =>
-            g.name.toLowerCase().contains(q) ||
-            g.description.toLowerCase().contains(q))
-        .toList();
+    return _groups.where((g) {
+      if (_category != null && g.category != _category) return false;
+      if (q.isEmpty) return true;
+      return g.name.toLowerCase().contains(q) ||
+          g.description.toLowerCase().contains(q);
+    }).toList();
+  }
+
+  // شرائح التصنيفات أسفل البحث: «الكل» ثم كل تصنيف
+  Widget _categoryBar() {
+    return SizedBox(
+      height: 44,
+      child: ListView(
+        scrollDirection: Axis.horizontal,
+        padding: const EdgeInsets.symmetric(horizontal: 16),
+        children: [
+          Padding(
+            padding: const EdgeInsetsDirectional.only(end: 8),
+            child: ChoiceChip(
+              label: const Text('الكل'),
+              selected: _category == null,
+              onSelected: (_) => setState(() => _category = null),
+            ),
+          ),
+          for (final c in kGroupCategories)
+            Padding(
+              padding: const EdgeInsetsDirectional.only(end: 8),
+              child: ChoiceChip(
+                avatar: Icon(c.icon, size: 16),
+                label: Text(c.label),
+                selected: _category == c.id,
+                onSelected: (_) => setState(() => _category = c.id),
+              ),
+            ),
+        ],
+      ),
+    );
   }
 
   void _open(PublicGroup g) {
@@ -126,6 +164,8 @@ class _ExploreGroupsScreenState extends State<ExploreGroupsScreen> {
       appBar: AppBar(title: const Text('استكشاف الجروبات')),
       body: Column(
         children: [
+          // الدعوات الواردة للانضمام إلى جروبات
+          const GroupInvitesSection(),
           Padding(
             padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
             child: TextField(
@@ -142,6 +182,8 @@ class _ExploreGroupsScreenState extends State<ExploreGroupsScreen> {
               ),
             ),
           ),
+          _categoryBar(),
+          const SizedBox(height: 8),
           Expanded(child: _buildBody(items)),
         ],
       ),
@@ -292,6 +334,12 @@ class _GroupCard extends StatelessWidget {
                       ),
                     ],
                     const SizedBox(height: 8),
+                    Text(
+                      categoryLabel(group.category),
+                      style: const TextStyle(
+                          fontSize: 12, color: Color(0xFF6CB8FF)),
+                    ),
+                    const SizedBox(height: 4),
                     _MemberCount(gid: group.id),
                   ],
                 ),

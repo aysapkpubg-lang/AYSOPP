@@ -3,6 +3,12 @@ import 'package:firebase_database/firebase_database.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'avatar_service.dart';
+import 'group_actions_screen.dart';
+import 'group_presence.dart';
+import 'group_filter_screen.dart';
+import 'group_invites.dart';
+import 'group_stats_screen.dart';
+import 'group_welcome.dart';
 import 'groups.dart';
 import 'join_requests_screen.dart';
 import 'profile_widgets.dart';
@@ -49,7 +55,12 @@ class _GroupInfoScreenState extends State<GroupInfoScreen> {
       isMod ? 'إزالة' : 'ترقية',
     );
     if (!ok) return;
-    await _run(() => setMemberRole(widget.groupId, uid, isMod ? 'member' : 'admin'));
+    await _run(() async {
+      final newRole = isMod ? 'member' : 'admin';
+      await setMemberRole(widget.groupId, uid, newRole);
+      await logGroupAction(widget.groupId,
+          action: isMod ? 'remove_admin' : 'set_admin', target: uid);
+    });
   }
 
   bool _uploading = false;
@@ -125,7 +136,10 @@ class _GroupInfoScreenState extends State<GroupInfoScreen> {
     if (!await _confirm('طرد العضو', 'هل تريد طرد $name من الجروب؟', 'طرد')) {
       return;
     }
-    await _run(() => removeMember(widget.groupId, uid));
+    await _run(() async {
+      await removeMember(widget.groupId, uid);
+      await logGroupAction(widget.groupId, action: 'kick', target: uid);
+    });
   }
 
   Future<void> _ban(String uid, String name) async {
@@ -133,15 +147,21 @@ class _GroupInfoScreenState extends State<GroupInfoScreen> {
         'منع العضو', 'سيُطرد $name من الجروب ولن يستطيع الانضمام مرة أخرى.', 'منع')) {
       return;
     }
-    await _run(() => _db.ref().update({
-          'group_banned/${widget.groupId}/$uid': true,
-          'group_members/${widget.groupId}/$uid': null,
-          'user_groups/$uid/${widget.groupId}': null,
-        }));
+    await _run(() async {
+      await _db.ref().update({
+        'group_banned/${widget.groupId}/$uid': true,
+        'group_members/${widget.groupId}/$uid': null,
+        'user_groups/$uid/${widget.groupId}': null,
+      });
+      await logGroupAction(widget.groupId, action: 'ban', target: uid);
+    });
   }
 
   Future<void> _unban(String uid) async {
-    await _run(() => _db.ref('group_banned/${widget.groupId}/$uid').remove());
+    await _run(() async {
+      await _db.ref('group_banned/${widget.groupId}/$uid').remove();
+      await logGroupAction(widget.groupId, action: 'unban', target: uid);
+    });
   }
 
   Future<void> _mute(String uid, String name) async {
@@ -174,9 +194,18 @@ class _GroupInfoScreenState extends State<GroupInfoScreen> {
     );
     if (choice == null) return;
     if (choice == Duration.zero) {
-      await _run(() => unmuteMember(widget.groupId, uid));
+      await _run(() async {
+        await unmuteMember(widget.groupId, uid);
+        await logGroupAction(widget.groupId, action: 'unmute', target: uid);
+      });
     } else {
-      await _run(() => muteMember(widget.groupId, uid, choice));
+      await _run(() async {
+        await muteMember(widget.groupId, uid, choice);
+        await logGroupAction(widget.groupId,
+            action: 'mute',
+            target: uid,
+            detail: 'مدة الكتم: ${choice.inHours} ساعة');
+      });
     }
   }
 
@@ -842,8 +871,96 @@ class _GroupInfoScreenState extends State<GroupInfoScreen> {
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
                   _header(g),
+                  _card(
+                    Padding(
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 16, vertical: 14),
+                      child: Row(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        children: [
+                          const Icon(Icons.people_alt_rounded, size: 18),
+                          const SizedBox(width: 8),
+                          GroupOnlineText(
+                            gid: widget.groupId,
+                            style: const TextStyle(fontSize: 14),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                  if (hasWelcomeContent(g))
+                    _card(
+                      ListTile(
+                        leading: const Icon(Icons.rule_rounded),
+                        title: const Text('قواعد الجروب والترحيب'),
+                        trailing: const Icon(Icons.chevron_left_rounded),
+                        onTap: () => showGroupWelcome(context, g),
+                      ),
+                    ),
                   _membershipAction(),
                   if (_isOwner) _privacyCard(g),
+                  if (_isOwner)
+                    _card(
+                      ListTile(
+                        leading: const Icon(Icons.block_rounded),
+                        title: const Text('فلتر الكلمات المحظورة'),
+                        subtitle: const Text(
+                            'تحديد الكلمات الممنوعة وإجراء المنع أو الاستبدال'),
+                        trailing: const Icon(Icons.chevron_left_rounded),
+                        onTap: () => Navigator.push(
+                          context,
+                          MaterialPageRoute(
+                            builder: (_) =>
+                                GroupFilterScreen(groupId: widget.groupId),
+                          ),
+                        ),
+                      ),
+                    ),
+                  if (_isOwner)
+                    _card(
+                      ListTile(
+                        leading: const Icon(Icons.insights_rounded),
+                        title: const Text('إحصائيات الجروب'),
+                        subtitle: const Text(
+                            'عدد الرسائل والأعضاء النشطون يومياً'),
+                        trailing: const Icon(Icons.chevron_left_rounded),
+                        onTap: () => Navigator.push(
+                          context,
+                          MaterialPageRoute(
+                            builder: (_) =>
+                                GroupStatsScreen(groupId: widget.groupId),
+                          ),
+                        ),
+                      ),
+                    ),
+                  if (_isOwner)
+                    _card(
+                      ListTile(
+                        leading: const Icon(Icons.history_rounded),
+                        title: const Text('سجل الإجراءات'),
+                        subtitle: const Text(
+                            'الحظر والكتم والحذف والإشراف، مع المشرف المسؤول عن كل إجراء'),
+                        trailing: const Icon(Icons.chevron_left_rounded),
+                        onTap: () => Navigator.push(
+                          context,
+                          MaterialPageRoute(
+                            builder: (_) =>
+                                GroupActionsScreen(groupId: widget.groupId),
+                          ),
+                        ),
+                      ),
+                    ),
+                  if (_canModerate)
+                    _card(
+                      ListTile(
+                        leading: const Icon(Icons.person_add_alt_1_rounded),
+                        title: const Text('إضافة عضو'),
+                        subtitle: const Text(
+                            'إرسال دعوة لمستخدم بالاسم، وتخضع لإعداداته في الخصوصية'),
+                        trailing: const Icon(Icons.chevron_left_rounded),
+                        onTap: () => showInviteDialog(context, widget.groupId),
+                      ),
+                    ),
                   if (_canModerate) _requestsEntry(),
                   if (_canModerate) _slowModeCard(),
                   _members(),

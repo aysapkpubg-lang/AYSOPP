@@ -180,7 +180,8 @@ class Unread {
           .limitToLast(100)
           .onValue
           .listen((e) => _onMessages(kind, key, e.snapshot.value, uid),
-              onError: (_) {});
+              // محادثة معلّقة (طلب مراسلة) ترفض القراءة: نسمح بإعادة الاشتراك لاحقاً
+              onError: (_) => _msgSubs.remove(key)?.cancel());
     }
     _publish();
   }

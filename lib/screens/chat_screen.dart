@@ -1,30 +1,45 @@
 import 'dart:async';
+import 'dart:math' as math;
 
-import 'package:firebase_auth/firebase_auth.dart';
+import 'package:firebase_auth/firebase_auth.dart' hide UserInfo;
 import 'package:firebase_database/firebase_database.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'reply_widgets.dart';
+import 'chat_sounds.dart';
+import 'achievements.dart';
+import 'reaction_sheet.dart';
+import 'text_format.dart';
 import 'recent_fade.dart';
+import 'jump_to_bottom.dart';
 
 import 'bans.dart';
 import 'reports.dart';
 import 'social_actions.dart';
 import 'verified_bubble.dart';
+import 'premium_send_effect.dart';
 import 'message_cleanup.dart';
 import 'chat_background.dart';
-import 'mention_text.dart';
 import 'presence.dart';
 import 'typing_indicator.dart';
 import 'user_profile_screen.dart';
 import 'user_widgets.dart';
 import 'verified_badge.dart';
 import 'stickers.dart';
+import 'media_message.dart';
 import 'message_pins.dart';
 import 'saved_messages.dart';
 import 'drafts.dart';
 import 'chat_actions.dart';
 import 'push.dart';
+import 'quick_replies.dart';
+import 'translation.dart';
+import 'message_requests.dart';
+import 'user_status.dart';
+import 'contact_aliases.dart';
+import 'message_flash.dart';
+import 'streaks.dart';
+import 'chat_ui.dart';
 
 class ChatScreen extends StatefulWidget {
   final String otherUid;
@@ -44,6 +59,9 @@ class _ChatScreenState extends State<ChatScreen> {
 
   late final DatabaseReference _messagesRef =
       FirebaseDatabase.instance.ref('chats/$_chatId/messages');
+  // حالة التواجد للطرف الآخر (مشغول/بعيد)
+  late final Stream<UserStatus> _otherStatusStream =
+      watchUserStatus(widget.otherUid);
   late final DatabaseReference _myTypingRef =
       FirebaseDatabase.instance.ref('chats/$_chatId/typing/$_myUid');
   late final DatabaseReference _otherTypingRef =
@@ -83,7 +101,7 @@ class _ChatScreenState extends State<ChatScreen> {
     final remaining = _messageLifetime.inMilliseconds - elapsed;
     if (remaining <= 0) return 'تُحذف الآن';
     final hours = (remaining / Duration.millisecondsPerHour).ceil();
-    return 'تُحذف خلال $hours ساعة';
+    return '$hours س';
   }
 
   // حذف الرسائل المنتهية من قاعدة البيانات وإخفاؤها من الشاشة
@@ -108,6 +126,14 @@ class _ChatScreenState extends State<ChatScreen> {
 
   // الرد على رسالة
   Map<String, dynamic>? _replyTo;
+  // الانتقال إلى الرسالة الأصلية من اقتباس الرد
+  ScrollController? _listCtl;
+  final Map<String, GlobalKey> _itemKeys = {};
+  // رسائل في طور الإرسال أو فشلت: تظهر في القائمة مع حالتها
+  final List<Map<String, dynamic>> _outbox = [];
+  String? _flashId;
+  int _flashTick = 0;
+  bool _jumping = false;
   // الرسائل المثبتة في هذه الدردشة (الأحدث تثبيتاً أولاً)
   List<Map<String, dynamic>> _pins = [];
   StreamSubscription<DatabaseEvent>? _pinSub;
@@ -156,6 +182,11 @@ class _ChatScreenState extends State<ChatScreen> {
   String? _otherStyle;
   StreamSubscription<DatabaseEvent>? _meStyleSub;
   StreamSubscription<DatabaseEvent>? _otherStyleSub;
+  // باقة الطرفين لتأثير الإرسال الذهبي (0 = مجانية)
+  int _meTier = 0;
+  int _otherTier = 0;
+  StreamSubscription<DatabaseEvent>? _meTierSub;
+  StreamSubscription<DatabaseEvent>? _otherTierSub;
   // حظر الأدمن لي من المراسلة الخاصة (لا ينطبق على الأدمن)
   bool _dmBanned = false;
   StreamSubscription<UserBans>? _banSub;
@@ -166,7 +197,6 @@ class _ChatScreenState extends State<ChatScreen> {
   Map<String, dynamic>? _findById(String id) => _byId[id];
 
   // التفاعلات بالإيموجي: معرّف الرسالة ← {معرّف المستخدم: الإيموجي}
-  static const List<String> _reactionEmojis = ['👍', '❤️', '😂', '😮', '😢', '🙏'];
   Map<String, Map<String, String>> _reactions = {};
   StreamSubscription<DatabaseEvent>? _reactSub;
 
@@ -186,35 +216,11 @@ class _ChatScreenState extends State<ChatScreen> {
   }
 
   // قائمة اختيار الإيموجي عند الضغطة الواحدة على الرسالة
-  void _showReactPicker(Map<String, dynamic> m) {
+  Future<void> _showReactPicker(Map<String, dynamic> m) async {
     final id = m['id'] as String;
-    showModalBottomSheet(
-      context: context,
-      builder: (ctx) => SafeArea(
-        child: Padding(
-          padding: const EdgeInsets.all(16),
-          child: Wrap(
-            alignment: WrapAlignment.spaceEvenly,
-            spacing: 8,
-            runSpacing: 8,
-            children: [
-              for (final e in _reactionEmojis)
-                InkWell(
-                  borderRadius: BorderRadius.circular(30),
-                  onTap: () {
-                    Navigator.pop(ctx);
-                    _toggleReaction(id, e);
-                  },
-                  child: Padding(
-                    padding: const EdgeInsets.all(8),
-                    child: Text(e, style: const TextStyle(fontSize: 28)),
-                  ),
-                ),
-            ],
-          ),
-        ),
-      ),
-    );
+    final emoji =
+        await showReactionSheet(context, selected: _reactions[id]?[_myUid]);
+    if (emoji != null && mounted) await _toggleReaction(id, emoji);
   }
 
   // عرض التفاعلات أسفل الفقاعة مع عدد كل إيموجي
@@ -265,6 +271,22 @@ class _ChatScreenState extends State<ChatScreen> {
       out.add(m);
     }
     if (!mounted || id != _renderId) return;
+    // أضف رسائلي المعلّقة (التي لم تصل بعد أو فشلت) بعد الرسائل المحفوظة
+    final serverIds = out.map((m) => m['id']).toSet();
+    _outbox.removeWhere((o) => serverIds.contains(o['id']));
+    for (final o in _outbox) {
+      out.add(Map<String, dynamic>.from(o));
+    }
+    // أول رسالة غير مقروءة عند فتح المحادثة: تُحدَّد مرة واحدة قبل تعليمها مقروءة
+    if (!_unreadCaptured && out.isNotEmpty) {
+      _unreadCaptured = true;
+      for (final m in out) {
+        if (m['sender'] != _myUid && m['seen'] != true) {
+          _firstUnreadId = m['id'] as String;
+          break;
+        }
+      }
+    }
     setState(() {
       _messages = out;
       _byId = {for (final m in out) m['id'] as String: m};
@@ -312,6 +334,21 @@ class _ChatScreenState extends State<ChatScreen> {
         .listen((e) {
       final v = e.snapshot.value;
       if (mounted) setState(() => _otherStyle = v is String ? v : null);
+    }, onError: (_) {});
+    // باقة الطرفين (تأثير الإرسال الذهبي للبريميوم)
+    _meTierSub = FirebaseDatabase.instance
+        .ref('users/$_myUid/tier')
+        .onValue
+        .listen((e) {
+      final v = e.snapshot.value;
+      if (mounted) setState(() => _meTier = v is num ? v.toInt() : 0);
+    }, onError: (_) {});
+    _otherTierSub = FirebaseDatabase.instance
+        .ref('users/${widget.otherUid}/tier')
+        .onValue
+        .listen((e) {
+      final v = e.snapshot.value;
+      if (mounted) setState(() => _otherTier = v is num ? v.toInt() : 0);
     }, onError: (_) {});
     // إزالة حالة الكتابة تلقائياً إذا انقطع الاتصال
     _myTypingRef.onDisconnect().remove();
@@ -400,6 +437,7 @@ class _ChatScreenState extends State<ChatScreen> {
             ((a['time'] ?? 0) as int).compareTo((b['time'] ?? 0) as int));
 
       _rawMessages = list;
+      _incomingSounds.check(list, _myUid);
       _render();
     });
 
@@ -437,6 +475,8 @@ class _ChatScreenState extends State<ChatScreen> {
     _meVerSub?.cancel();
     _otherVerSub?.cancel();
     _meStyleSub?.cancel();
+    _meTierSub?.cancel();
+    _otherTierSub?.cancel();
     _otherStyleSub?.cancel();
     _typingSub?.cancel();
     _offsetSub?.cancel();
@@ -444,8 +484,26 @@ class _ChatScreenState extends State<ChatScreen> {
     _expiryTimer?.cancel();
     _myTypingRef.remove();
     _controller.dispose();
+    _format.dispose();
     super.dispose();
   }
+
+  // شريط أزرار فوق شريط الكتابة: الردود السريعة والملصقات
+  Future<void> _openQuickReplies() async {
+    final picked = await showQuickRepliesSheet(
+      context,
+      uid: _myUid,
+      currentDraft: _controller.text,
+    );
+    if (picked != null && mounted) {
+      insertQuickReply(_controller, picked);
+      _onTyping(_controller.text);
+    }
+  }
+
+  // أول رسالة غير مقروءة عند فتح المحادثة
+  String? _firstUnreadId;
+  bool _unreadCaptured = false;
 
   // تعليم رسائل الطرف الآخر كمستلمة ومقروءة
   void _markSeen(List<Map<String, dynamic>> list) {
@@ -459,8 +517,102 @@ class _ChatScreenState extends State<ChatScreen> {
     }
   }
 
-  // علامة حالة رسالتي: ✓ مُرسلة، ✓✓ مُستلمة، ✓✓ زرقاء مقروءة
+  // علامة حالة رسالتي: جارٍ الإرسال، فشل (مع إعادة المحاولة)، ✓ مُرسلة، ✓✓ مُستلمة، ✓✓ زرقاء مقروءة
+  // شكل الجروب: صورة الطرف الآخر بجانب فقاعته، ورسائلي بدون صورة
+  Widget _chatRow(bool isMe, Widget Function(UserInfo? u) build) {
+    if (isMe) {
+      return Align(alignment: Alignment.centerLeft, child: build(null));
+    }
+    return UserLive(
+      uid: widget.otherUid,
+      builder: (context, u) => Directionality(
+        textDirection: TextDirection.rtl,
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.end,
+          children: [
+            UserAvatar(user: u, radius: 16),
+            const SizedBox(width: 6),
+            Flexible(child: build(u)),
+            const SizedBox(width: 40),
+          ],
+        ),
+      ),
+    );
+  }
+
+  // اسم المرسل داخل الفقاعة (يفتح ملفه الشخصي)
+  Widget _senderHeader(UserInfo u) {
+    return GestureDetector(
+      onTap: () => openUserProfile(context, widget.otherUid),
+      child: Padding(
+        padding: const EdgeInsets.only(bottom: 1),
+        child: ValueListenableBuilder<Map<String, String>>(
+          valueListenable: ContactAliases.map,
+          builder: (_, __, ___) => NameWithBadge(
+            name: ContactAliases.displayName(widget.otherUid, u.shownName),
+            verified: u.verified,
+            tier: u.tier,
+            badgeHidden: u.badgeHidden,
+            badgeSize: 13,
+            nameColor: u.nameTint,
+            style: TextStyle(
+              fontSize: 12,
+              fontWeight: FontWeight.w600,
+              color: u.verified && u.bubbleStyle == 'royal'
+                  ? Colors.white
+                  : const Color(0xFF111111),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
   Widget _tick(Map<String, dynamic> m) {
+    final pending = m['pendingState'];
+    if (pending == 'sending') {
+      return const Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(Icons.schedule_rounded, size: 12, color: Colors.grey),
+          SizedBox(width: 3),
+          Text('جارٍ الإرسال',
+              style: TextStyle(fontSize: 10, color: Colors.grey)),
+        ],
+      );
+    }
+    if (pending == 'failed') {
+      return Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          const Icon(Icons.error_outline_rounded,
+              size: 14, color: Colors.redAccent),
+          const SizedBox(width: 3),
+          const Text('تعذر الإرسال',
+              style: TextStyle(fontSize: 10, color: Colors.redAccent)),
+          const SizedBox(width: 6),
+          InkWell(
+            borderRadius: BorderRadius.circular(12),
+            onTap: () => _retry(m),
+            child: const Padding(
+              padding: EdgeInsets.all(2),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(Icons.refresh_rounded, size: 16, color: Colors.redAccent),
+                  SizedBox(width: 2),
+                  Text('إعادة المحاولة',
+                      style: TextStyle(
+                          fontSize: 10,
+                          color: Colors.redAccent,
+                          decoration: TextDecoration.underline)),
+                ],
+              ),
+            ),
+          ),
+        ],
+      );
+    }
     if (m['seen'] == true) {
       return const Icon(Icons.done_all, size: 14, color: Colors.lightBlueAccent);
     }
@@ -471,6 +623,7 @@ class _ChatScreenState extends State<ChatScreen> {
   }
 
   bool _typingSent = false;
+  final IncomingSoundTracker _incomingSounds = IncomingSoundTracker();
 
   // ---------- المسودات ----------
   Timer? _draftTimer;
@@ -484,6 +637,12 @@ class _ChatScreenState extends State<ChatScreen> {
       saveDraft(_myUid, _chatId, _controller.text);
     });
   }
+
+  // شريط أزرار التنسيق مفتوح
+  bool _formatOpen = false;
+
+  // التنسيق المختار للرسالة القادمة (بلا رموز في حقل الكتابة)
+  final ComposerFormat _format = ComposerFormat();
 
   void _onTyping(String _) {
     _scheduleDraft();
@@ -499,8 +658,11 @@ class _ChatScreenState extends State<ChatScreen> {
     });
   }
 
-  Future<void> _send({String? sticker}) async {
-    final text = sticker != null ? stickerMarker(sticker) : _controller.text.trim();
+  Future<void> _send({String? sticker, String? media}) async {
+    final text = media ??
+        (sticker != null
+            ? stickerMarker(sticker)
+            : _format.wrap(_controller.text.trim()));
     if (text.isEmpty) return;
     if (_dmBanned) {
       _showMessage('تم حظرك من المراسلة الخاصة');
@@ -511,8 +673,10 @@ class _ChatScreenState extends State<ChatScreen> {
       return;
     }
     final reply = _replyTo;
-    if (sticker == null) {
+    if (sticker == null && media == null) {
       _controller.clear();
+      // التنسيق المختار يخص هذه الرسالة فقط
+      _format.clear();
       // أُرسلت الرسالة، فالمسودة لم تعد لازمة
       _draftTimer?.cancel();
       saveDraft(_myUid, _chatId, '');
@@ -523,15 +687,68 @@ class _ChatScreenState extends State<ChatScreen> {
     _typingSent = false;
     _myTypingRef.remove();
 
+    final localId = _messagesRef.push().key!;
+    final item = <String, dynamic>{
+      'id': localId,
+      'sender': _myUid,
+      'text': text,
+      if (reply != null) 'replyTo': reply['id'],
+      'time': DateTime.now().millisecondsSinceEpoch,
+      'pendingState': 'sending',
+      // الوسائط مثل الملصق: لا تُعاد إلى حقل الكتابة
+      if (sticker != null || media != null) 'sticker': true,
+    };
+    // تظهر الرسالة فوراً بحالة "جارٍ الإرسال" ثم تتحدث حالتها
+    _outbox.add(item);
+    ChatSounds.sent();
+    _render();
+    await _deliver(item);
+  }
+
+  // يرسل رسالة من قائمة الانتظار. عند إعادة المحاولة نستخدم المفتاح نفسه، فلا تتكرر الرسالة
+  Future<void> _deliver(Map<String, dynamic> item) async {
+    final id = item['id'] as String;
+    final text = item['text'] as String;
+    final isSticker = item['sticker'] == true;
     try {
-      final msgRef = _messagesRef.push();
-      await msgRef.set({
+      // المستلم لا يتابعني: الإرسال مسموح بحد رسالة واحدة حتى يقبل الطلب
+      if (item['counted'] != true &&
+          await needsMessageRequest(widget.otherUid, _chatId)) {
+        final blocked = await requestSendBlockReason(widget.otherUid, _chatId);
+        if (blocked != null) {
+          _outbox.removeWhere((o) => o['id'] == id);
+          if (mounted && !isSticker && _controller.text.isEmpty) {
+            _controller.text = stripFormatting(text);
+          }
+          _render();
+          _showMessage(blocked);
+          return;
+        }
+        await registerRequestSend(widget.otherUid, _chatId);
+        item['counted'] = true;
+      }
+      await _messagesRef.child(id).set({
         'sender': _myUid,
         'text': text,
-        if (reply != null) 'replyTo': reply['id'],
+        if (item['replyTo'] != null) 'replyTo': item['replyTo'],
         'time': ServerValue.timestamp,
-      });
+      }).timeout(const Duration(seconds: 15));
+    } catch (_) {
+      // فشل الإرسال أو انتهت المهلة (انقطاع الاتصال): تبقى الرسالة بحالة فشل لإعادة المحاولة
+      item['pendingState'] = 'failed';
+      _render();
+      return;
+    }
+    item['pendingState'] = 'sent';
+    _render();
+    unlockAchievement('first_message');
+    // الستريك: نسجّل أن هذا الطرف أرسل اليوم (بلا انتظار ولا تعطيل للإرسال)
+    recordStreakMessage(
+      chatId: _chatId,
+      myUid: _myUid,
+    );
 
+    try {
       // تسجيل المحادثة في قائمة محادثات الطرفين
       await FirebaseDatabase.instance.ref().update({
         'user_chats/$_myUid/$_chatId': {
@@ -544,10 +761,77 @@ class _ChatScreenState extends State<ChatScreen> {
         },
       });
       // الإشعار بعد تسجيل قائمة المحادثات، لأن الخادم يحتاجها لمعرفة المستلم
-      Push.notifyPrivate(_chatId, msgRef.key!);
-    } catch (e) {
-      if (mounted && sticker == null && _controller.text.isEmpty) _controller.text = text;
-      _showMessage('تعذر الإرسال: $e');
+      Push.notifyPrivate(_chatId, id);
+      // إن كان الطرف الآخر مشغولاً أو بعيداً مع رد تلقائي: نعرضه للمرسل بعد الإرسال
+      if (!isSticker) {
+        final st = await fetchUserStatus(widget.otherUid);
+        if (st.active && st.autoReply.isNotEmpty && mounted) {
+          _showMessage('الرد التلقائي: ${st.autoReply}');
+        }
+      }
+    } catch (_) {}
+  }
+
+  // إعادة إرسال رسالة فشلت دون إعادة كتابتها
+  Future<void> _retry(Map<String, dynamic> item) async {
+    // نعمل على النسخة الأصلية في قائمة الانتظار لا على نسخة العرض
+    final i = _outbox.indexWhere((o) => o['id'] == item['id']);
+    if (i < 0) return;
+    final live = _outbox[i];
+    live['pendingState'] = 'sending';
+    _render();
+    await _deliver(live);
+  }
+
+  // مفتاح عنصر الرسالة للوصول إليه عند الانتقال
+  GlobalKey _keyFor(String id) => _itemKeys.putIfAbsent(id, () => GlobalKey());
+
+  ScrollController _attachCtl(ScrollController c) {
+    _listCtl = c;
+    return c;
+  }
+
+  // ينتقل إلى الرسالة الأصلية ثم يبرزها بوميض لطيف
+  Future<void> _jumpToMessage(String id) async {
+    if (_jumping) return;
+    final idx = _messages.lastIndexWhere((m) => m['id'] == id);
+    final ctl = _listCtl;
+    if (idx < 0 || ctl == null || !ctl.hasClients) {
+      _showMessage('الرسالة الأصلية غير متوفرة');
+      return;
+    }
+    _jumping = true;
+    try {
+      // القائمة معكوسة: الرسالة بترتيب عرضها من الأسفل
+      final displayIndex = _messages.length - 1 - idx;
+      for (var attempt = 0; attempt < 4; attempt++) {
+        final ctx = _keyFor(id).currentContext;
+        if (ctx != null) {
+          await Scrollable.ensureVisible(
+            ctx,
+            duration: const Duration(milliseconds: 350),
+            curve: Curves.easeOutCubic,
+            alignment: 0.4,
+          );
+          break;
+        }
+        // الرسالة خارج ما بُني من القائمة: نقترب منها بتقدير الارتفاع المتوسط
+        final maxExtent = ctl.position.maxScrollExtent;
+        final avg = maxExtent / math.max(1, _messages.length);
+        ctl.jumpTo((displayIndex * avg).clamp(0.0, maxExtent));
+        await WidgetsBinding.instance.endOfFrame;
+      }
+      if (!mounted) return;
+      setState(() {
+        _flashId = id;
+        _flashTick++;
+      });
+      // بعد انتهاء الوميض نُنهي التبرير حتى لا يتكرر عند إعادة بناء العنصر
+      Future.delayed(const Duration(milliseconds: 1300), () {
+        if (mounted && _flashId == id) setState(() => _flashId = null);
+      });
+    } finally {
+      _jumping = false;
     }
   }
 
@@ -558,16 +842,79 @@ class _ChatScreenState extends State<ChatScreen> {
     await _send(sticker: file);
   }
 
+  // اختيار صورة أو فيديو أو تسجيل صوت ورفعه ثم إرساله
+  Future<void> _attachMedia() async {
+    if (_dmBanned || _blockedByOther) {
+      _showMessage('لا يمكنك مراسلة هذا المستخدم');
+      return;
+    }
+    final media = await pickMediaMessage(context);
+    if (media == null || !mounted) return;
+    await _send(media: media);
+  }
+
   // قائمة منبثقة وسط الشاشة: نسخ، إبلاغ (للآخرين)، تعديل وحذف (لرسائلي)
+  // ---------- الترجمة ----------
+  // الحالة لكل رسالة: المفتاح معرّف الرسالة مع نصها
+  final Map<String, TranslationState> _tr = {};
+
+  Future<void> _runTranslation(String key, String text) async {
+    setState(() => _tr[key] = TranslationState(status: TranslationStatus.loading));
+    try {
+      final out = await translateText(text);
+      if (!mounted) return;
+      setState(() => _tr[key] = TranslationState(
+          status: TranslationStatus.done, text: out, open: true));
+    } catch (_) {
+      if (!mounted) return;
+      setState(() => _tr[key] = TranslationState(status: TranslationStatus.error));
+    }
+  }
+
+  // من قائمة الضغط المطوّل: ترجمة أول مرة، ثم إظهار/إخفاء البطاقة
+  void _toggleTranslation(Map<String, dynamic> m) {
+    final key = translationKey(m);
+    final cur = _tr[key];
+    if (cur == null || cur.status == TranslationStatus.error) {
+      _runTranslation(key, '${m['text'] ?? ''}');
+      return;
+    }
+    if (cur.status == TranslationStatus.loading) return;
+    setState(() => cur.open = !cur.open);
+  }
+
+  Widget _translationFor(Map<String, dynamic> m) {
+    final key = translationKey(m);
+    final st = _tr[key];
+    if (st == null || !st.open) return const SizedBox.shrink();
+    return TranslationCard(
+      state: st,
+      onRetry: () => _runTranslation(key, '${m['text'] ?? ''}'),
+      onClose: () => setState(() => st.open = false),
+    );
+  }
+
   void _showMessageOptions(Map<String, dynamic> m) {
     final isMe = m['sender'] == _myUid;
-    final isSticker = stickerFileOf(m['text'] ?? '') != null;
+    // الوسائط تُعامل كالملصق: بلا نسخ أو ترجمة أو تعديل
+    final isSticker = stickerFileOf(m['text'] ?? '') != null ||
+        isMediaText('${m['text'] ?? ''}');
     final locked = m['locked'] == true;
-    showDialog(
+    showModalBottomSheet<void>(
       context: context,
-      builder: (ctx) => SimpleDialog(
-        title: const Text('خيارات الرسالة'),
-        children: [
+      showDragHandle: true,
+      isScrollControlled: true,
+      useSafeArea: true,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+      ),
+      builder: (ctx) => SingleChildScrollView(
+        padding: EdgeInsets.only(
+            bottom: 8 + MediaQuery.of(ctx).padding.bottom),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
           SimpleDialogOption(
             onPressed: () {
               Navigator.pop(ctx);
@@ -591,6 +938,18 @@ class _ChatScreenState extends State<ChatScreen> {
                 Icon(Icons.copy),
                 SizedBox(width: 12),
                 Text('نسخ'),
+              ]),
+            ),
+          if (!isSticker && !locked && '${m['text'] ?? ''}'.trim().isNotEmpty)
+            SimpleDialogOption(
+              onPressed: () {
+                Navigator.pop(ctx);
+                _toggleTranslation(m);
+              },
+              child: const Row(children: [
+                Icon(Icons.translate_rounded),
+                SizedBox(width: 12),
+                Text('ترجمة'),
               ]),
             ),
           if (!locked)
@@ -673,7 +1032,8 @@ class _ChatScreenState extends State<ChatScreen> {
                 Text('حذف'),
               ]),
             ),
-        ],
+          ],
+        ),
       ),
     );
   }
@@ -692,6 +1052,7 @@ class _ChatScreenState extends State<ChatScreen> {
               : _messages
                   .where((m) =>
                       stickerFileOf(m['text'] ?? '') == null &&
+                      !isMediaText('${m['text'] ?? ''}') &&
                       m['locked'] != true &&
                       '${m['text'] ?? ''}'.toLowerCase().contains(q))
                   .toList()
@@ -836,7 +1197,9 @@ class _ChatScreenState extends State<ChatScreen> {
 
   // رسالة نصية يمكن نسخها أو توجيهها أو حفظها (لا ملصقات ولا مشفّرة)
   bool _isTextMsg(Map<String, dynamic> m) =>
-      stickerFileOf('${m['text'] ?? ''}') == null && m['locked'] != true;
+      stickerFileOf('${m['text'] ?? ''}') == null &&
+      !isMediaText('${m['text'] ?? ''}') &&
+      m['locked'] != true;
 
   PreferredSizeWidget _selectionBar() {
     final msgs = _selectedMsgs();
@@ -1038,22 +1401,33 @@ class _ChatScreenState extends State<ChatScreen> {
       height: 18,
       child: PresenceLive(
         uid: widget.otherUid,
-        builder: (context, pres) => AnimatedSwitcher(
-          duration: const Duration(milliseconds: 200),
-          child: _otherTyping
-              ? const Padding(
-                  key: ValueKey('typing'),
-                  padding: EdgeInsets.only(top: 6),
-                  child: TypingDots(color: Colors.white, size: 6),
-                )
-              : Text(
-                  presenceText(pres),
-                  key: const ValueKey('presence'),
-                  style: TextStyle(
-                    fontSize: 12,
-                    color: isOnline(pres) ? Colors.greenAccent : Colors.white70,
-                  ),
-                ),
+        builder: (context, pres) => StreamBuilder<UserStatus>(
+          stream: _otherStatusStream,
+          builder: (context, snap) {
+            final st = snap.data;
+            final busy = st != null && st.active;
+            return AnimatedSwitcher(
+              duration: const Duration(milliseconds: 200),
+              child: _otherTyping
+                  ? const Padding(
+                      key: ValueKey('typing'),
+                      padding: EdgeInsets.only(top: 6),
+                      child: TypingDots(color: Colors.white, size: 6),
+                    )
+                  : Text(
+                      busy ? st.label : presenceText(pres),
+                      key: const ValueKey('presence'),
+                      style: TextStyle(
+                        fontSize: 12,
+                        color: busy
+                            ? Colors.amberAccent
+                            : (isOnline(pres)
+                                ? Colors.greenAccent
+                                : Colors.white70),
+                      ),
+                    ),
+            );
+          },
         ),
       ),
     );
@@ -1077,12 +1451,25 @@ class _ChatScreenState extends State<ChatScreen> {
 
     return Scaffold(
       appBar: _selecting ? _selectionBar() : AppBar(
-        toolbarHeight: 76,
+        toolbarHeight: 68,
+        titleSpacing: 0,
         backgroundColor: const Color(0xFF0C1B36),
         surfaceTintColor: Colors.transparent,
         foregroundColor: Colors.white,
         elevation: 0,
         scrolledUnderElevation: 0,
+        flexibleSpace: const DecoratedBox(
+          decoration: BoxDecoration(
+            gradient: LinearGradient(
+              begin: Alignment.topLeft,
+              end: Alignment.bottomRight,
+              colors: [Color(0xFF15305C), Color(0xFF0C1B36)],
+            ),
+          ),
+        ),
+        shape: const RoundedRectangleBorder(
+          borderRadius: BorderRadius.vertical(bottom: Radius.circular(22)),
+        ),
         actions: [
           IconButton(
             tooltip: 'بحث في الرسائل',
@@ -1113,14 +1500,28 @@ class _ChatScreenState extends State<ChatScreen> {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     mainAxisSize: MainAxisSize.min,
                     children: [
-                      NameWithBadge(
-                        name: u.name.isEmpty ? shownName : u.name,
-                        verified: u.verified, tier: u.tier, badgeHidden: u.badgeHidden,
-                        style: const TextStyle(fontSize: 16),
-                      ),
-                      UsernameText(
-                        username: u.username,
-                        style: const TextStyle(fontSize: 12, color: Colors.white70),
+                      ValueListenableBuilder<Map<String, String>>(
+                        valueListenable: ContactAliases.map,
+                        builder: (_, __, ___) => Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Flexible(
+                              child: NameWithBadge(
+                                name: ContactAliases.displayName(widget.otherUid,
+                                    u.name.isEmpty ? shownName : u.name),
+                                nameColor: u.nameTint,
+                                verified: u.verified,
+                                style: const TextStyle(fontSize: 16),
+                              ),
+                            ),
+                            const SizedBox(width: 4),
+                            StreakBadge(
+                              chatId: _chatId,
+                              myUid: _myUid,
+                              otherUid: widget.otherUid,
+                            ),
+                          ],
+                        ),
                       ),
                       _statusLine(),
                     ],
@@ -1145,7 +1546,12 @@ class _ChatScreenState extends State<ChatScreen> {
               ),
             ),
           Expanded(
-            child: ListView.builder(
+            child: MessagesPanel(
+            child: JumpToBottom(
+            messages: _messages,
+            myUid: _myUid,
+            builder: (scrollCtl) => ListView.builder(
+              controller: _attachCtl(scrollCtl),
               reverse: true,
               padding: const EdgeInsets.all(12),
               cacheExtent: 800,
@@ -1166,16 +1572,27 @@ class _ChatScreenState extends State<ChatScreen> {
                 return RecentFade(
                   key: ValueKey<String>(m['id'] as String),
                   timeMs: m['time'] is int ? m['time'] as int : null,
-                  child: Align(
-                  alignment: isMe ? Alignment.centerLeft : Alignment.centerRight,
-                  child: Column(
+                  child: DayHeader(
+                  timeMs: m['time'],
+                  previousMs: i < _messages.length - 1
+                      ? _messages[_messages.length - 2 - i]['time']
+                      : null,
+                  nowMs: _nowMs,
+                  child: WithUnreadDivider(
+                  show: m['id'] == _firstUnreadId,
+                  child: _chatRow(isMe, (u) => Column(
                     mainAxisSize: MainAxisSize.min,
-                    crossAxisAlignment:
-                        isMe ? CrossAxisAlignment.start : CrossAxisAlignment.end,
+                    crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      SwipeToReply(
+                      FlashHighlight(
+                        key: _keyFor(m['id'] as String),
+                        target: _flashId == m['id'],
+                        trigger: _flashTick,
+                        child: SwipeToReply(
                         isMe: isMe,
-                        enabled: !_selecting && stickerFileOf(m['text'] ?? '') == null,
+                        enabled: !_selecting &&
+                            stickerFileOf(m['text'] ?? '') == null &&
+                            !hasSpoiler('${m['text'] ?? ''}'),
                         onReply: () => setState(() => _replyTo = m),
                         child: GestureDetector(
                         onTap: () => _selecting ? _toggleSel(m['id'] as String) : _showReactPicker(m),
@@ -1195,16 +1612,20 @@ class _ChatScreenState extends State<ChatScreen> {
                             : ChatBubbleFrame(
                           verified: isMe ? _meVerified : _otherVerified,
                           styleId: isMe ? _meStyle : _otherStyle,
+                          senderTier: isMe ? _meTier : _otherTier,
+                                                    fresh: isFreshMessage(m['time'], _nowMs),
                           isMe: isMe,
                           child: Column(
                             crossAxisAlignment: CrossAxisAlignment.end,
                             mainAxisSize: MainAxisSize.min,
                             children: [
+                              if (!isMe && u != null) _senderHeader(u),
                               if (m['replyTo'] is String)
                                 ReplyQuote(
                                   target: _findById(m['replyTo'] as String),
                                   nameOf: (s) =>
                                       s == _myUid ? 'أنت' : widget.otherName,
+                                  onTap: () => _jumpToMessage(m['replyTo'] as String),
                                 ),
                               if (m['forwarded'] == true)
                                 const Text(
@@ -1214,7 +1635,10 @@ class _ChatScreenState extends State<ChatScreen> {
                                       fontStyle: FontStyle.italic,
                                       color: Colors.grey),
                                 ),
-                              messageBody(m['text'] ?? '', textDirection: TextDirection.rtl),
+                              messageBody(m['text'] ?? '',
+                                  textDirection: TextDirection.rtl,
+                                  scope: m['id'] as String?),
+                              _translationFor(m),
                               if (m['edited'] == true)
                                 const Text(
                                   'معدّلة',
@@ -1231,20 +1655,19 @@ class _ChatScreenState extends State<ChatScreen> {
                         ),
                         ),
                       ),
+                      ),
                       _reactionRow(m['id'] as String),
                       // الوقت المتبقي على حذف الرسالة (خارج الفقاعة)
                       Padding(
-                        padding:
-                            const EdgeInsets.only(top: 2, bottom: 4, left: 4, right: 4),
+                        padding: const EdgeInsets.only(
+                            top: 4, bottom: 8, left: 8, right: 8),
                         child: Row(
                           mainAxisSize: MainAxisSize.min,
                           children: [
                             Text(
                               MessageCleanup.sentTime(m['time'], _nowMs),
                               style: const TextStyle(
-                                  fontSize: 11,
-                                  color: Colors.white,
-                                  fontWeight: FontWeight.w600),
+                                  fontSize: 10.5, color: Color(0xFF5B6B85)),
                             ),
                             const SizedBox(width: 8),
                             if (_selecting) ...[
@@ -1275,15 +1698,19 @@ class _ChatScreenState extends State<ChatScreen> {
                         ),
                       ),
                     ],
+                  )),
                   ),
                   ),
                 );
               },
             ),
+            ),
+            ),
           ),
           _blockBar(),
           _replyBar(),
           TypingBubble(visible: _otherTyping),
+          FormatBar(format: _format, open: _formatOpen),
           // شريط الكتابة العائم فوق الخلفية
           SafeArea(
             top: false,
@@ -1304,52 +1731,59 @@ class _ChatScreenState extends State<ChatScreen> {
                         children: [
                           IconButton(
                             tooltip: 'ملصقات',
-                            color: Colors.white70,
-                            icon: const Icon(Icons.emoji_emotions_rounded),
+                            color: Colors.white60,
+                            icon: const Icon(Icons.emoji_emotions_outlined),
                             onPressed: _pickAndSend,
                           ),
+                          IconButton(
+                            tooltip: 'إرفاق',
+                            color: Colors.white60,
+                            icon: const Icon(Icons.attach_file_rounded),
+                            onPressed: _attachMedia,
+                          ),
                           Expanded(
-                            child: TextField(
-                              controller: _controller,
-                              textDirection: TextDirection.rtl,
-                              onChanged: _onTyping,
-                              minLines: 1,
-                              maxLines: 5,
-                              style: const TextStyle(color: Colors.white),
-                              cursorColor: Colors.white,
-                              decoration: const InputDecoration(
-                                hintText: 'اكتب رسالة...',
-                                hintStyle: TextStyle(color: Colors.white54),
-                                filled: false,
-                                border: InputBorder.none,
-                                enabledBorder: InputBorder.none,
-                                focusedBorder: InputBorder.none,
-                                contentPadding: EdgeInsets.symmetric(
-                                    horizontal: 8, vertical: 14),
+                            child: ListenableBuilder(
+                              listenable: _format,
+                              builder: (context, _) => TextField(
+                                controller: _controller,
+                                textDirection: TextDirection.rtl,
+                                onChanged: _onTyping,
+                                minLines: 1,
+                                maxLines: 5,
+                                style: _format.styleOn(
+                                    const TextStyle(color: Colors.white)),
+                                cursorColor: Colors.white,
+                                decoration: const InputDecoration(
+                                  hintText: 'اكتب رسالة...',
+                                  hintStyle: TextStyle(color: Colors.white54),
+                                  filled: false,
+                                  border: InputBorder.none,
+                                  enabledBorder: InputBorder.none,
+                                  focusedBorder: InputBorder.none,
+                                  contentPadding: EdgeInsets.symmetric(
+                                      horizontal: 8, vertical: 14),
+                                ),
                               ),
                             ),
+                          ),
+                          QuickRepliesButton(onPressed: _openQuickReplies),
+                          IconButton(
+                            tooltip: 'تنسيق النص',
+                            color: _formatOpen
+                                ? const Color(0xFF6CB8FF)
+                                : Colors.white54,
+                            icon: const Icon(Icons.text_format_rounded),
+                            onPressed: () =>
+                                setState(() => _formatOpen = !_formatOpen),
                           ),
                         ],
                       ),
                     ),
                   ),
                   const SizedBox(width: 8),
-                  Container(
-                    decoration: const BoxDecoration(
-                      shape: BoxShape.circle,
-                      gradient: LinearGradient(
-                        colors: [Color(0xFF3D8BFF), Color(0xFF6C4DFF)],
-                        begin: Alignment.topLeft,
-                        end: Alignment.bottomRight,
-                      ),
-                    ),
-                    child: IconButton(
-                      tooltip: 'إرسال',
-                      color: Colors.white,
-                      padding: const EdgeInsets.all(13),
-                      icon: const Icon(Icons.send_rounded),
-                      onPressed: () => _send(),
-                    ),
+                  SendButton(
+                    controller: _controller,
+                    onPressed: () => _send(),
                   ),
                 ],
               ),

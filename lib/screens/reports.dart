@@ -41,16 +41,55 @@ Future<void> _askAndSend(
   );
   if (note == null) return;
   try {
-    await FirebaseDatabase.instance.ref('reports').push().set({
+    final uid = FirebaseAuth.instance.currentUser!.uid;
+    final reportRef = FirebaseDatabase.instance.ref('reports').push();
+    // معرّف الإشعار يُحفظ في البلاغ، ليحدّث الأدمن هذا الإشعار نفسه لاحقاً
+    final notifRef = FirebaseDatabase.instance.ref('user_notifications/$uid').push();
+    await reportRef.set({
       ...data,
-      'reporterUid': FirebaseAuth.instance.currentUser!.uid,
+      'reporterUid': uid,
       'note': note,
       'time': ServerValue.timestamp,
+      'notifId': notifRef.key ?? '',
     });
     messenger.showSnackBar(const SnackBar(content: Text('تم إرسال البلاغ')));
+    final reportId = reportRef.key ?? '';
+    if (reportId.isNotEmpty) {
+      try {
+        await _notifyReportReceived(data, reportId, notifRef);
+      } catch (_) {
+        // البلاغ أُرسل بنجاح، والإشعار تفصيل إضافي
+      }
+    }
   } catch (e) {
     messenger.showSnackBar(SnackBar(content: Text('تعذر إرسال البلاغ: $e')));
   }
+}
+
+/// إشعار للمبلِّغ بأن بلاغه قيد المراجعة، يُكتب في صندوق إشعاراته ومرتبط بالبلاغ
+Future<void> _notifyReportReceived(
+    Map<String, dynamic> data, String reportId, DatabaseReference notifRef) async {
+  final db = FirebaseDatabase.instance;
+  var name = 'المستخدم';
+  try {
+    final raw = (await db.ref('users/${data['reportedUid']}/name').get()).value;
+    if (raw is String && raw.trim().isNotEmpty) name = raw.trim();
+  } catch (_) {}
+
+  final msg = '${data['messageText'] ?? ''}';
+  final snippet = msg.length > 120 ? '${msg.substring(0, 120)}…' : msg;
+  final isMessage = data['type'] == 'message';
+  final text = isMessage && snippet.isNotEmpty
+      ? 'تم استلام بلاغك ضد $name وهو الآن قيد المراجعة.\nالرسالة: $snippet'
+      : 'تم استلام بلاغك ضد $name وهو الآن قيد المراجعة.';
+
+  await notifRef.set({
+    'type': 'info',
+    'title': 'البلاغ قيد المراجعة',
+    'text': text,
+    'time': ServerValue.timestamp,
+    'reportId': reportId,
+  });
 }
 
 class _ReportDialog extends StatefulWidget {
@@ -102,6 +141,19 @@ class _ReportDialogState extends State<_ReportDialog> {
   }
 }
 
+/// إشعار للمرسل بأن ملاحظته قيد المراجعة
+Future<void> _notifyFeedbackReceived(
+    String text, String feedbackId, DatabaseReference notifRef) async {
+  final snippet = text.length > 120 ? '${text.substring(0, 120)}…' : text;
+  await notifRef.set({
+    'type': 'info',
+    'title': 'الملاحظة قيد المراجعة',
+    'text': 'شكراً لملاحظتك، وصلت إلى فريق المراجعة وهي الآن قيد المراجعة.\nالملاحظة: $snippet',
+    'time': ServerValue.timestamp,
+    'feedbackId': feedbackId,
+  });
+}
+
 /// صفحة إرسال ملاحظة إلى الأدمن
 class FeedbackScreen extends StatefulWidget {
   const FeedbackScreen({super.key});
@@ -126,12 +178,25 @@ class _FeedbackScreenState extends State<FeedbackScreen> {
     final messenger = ScaffoldMessenger.of(context);
     setState(() => _sending = true);
     try {
-      await FirebaseDatabase.instance.ref('feedback').push().set({
-        'uid': FirebaseAuth.instance.currentUser!.uid,
+      final uid = FirebaseAuth.instance.currentUser!.uid;
+      final fbRef = FirebaseDatabase.instance.ref('feedback').push();
+      // معرّف الإشعار يُحفظ مع الملاحظة ليحدّثه الأدمن لاحقاً
+      final notifRef = FirebaseDatabase.instance.ref('user_notifications/$uid').push();
+      await fbRef.set({
+        'uid': uid,
         'text': text,
         'time': ServerValue.timestamp,
+        'notifId': notifRef.key ?? '',
       });
       messenger.showSnackBar(const SnackBar(content: Text('تم إرسال ملاحظتك')));
+      final feedbackId = fbRef.key ?? '';
+      if (feedbackId.isNotEmpty) {
+        try {
+          await _notifyFeedbackReceived(text, feedbackId, notifRef);
+        } catch (_) {
+          // الملاحظة أُرسلت بنجاح، والإشعار تفصيل إضافي
+        }
+      }
       if (mounted) Navigator.of(context).pop();
     } catch (e) {
       messenger.showSnackBar(SnackBar(content: Text('تعذر الإرسال: $e')));

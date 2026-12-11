@@ -2,8 +2,8 @@
   "reports": {
     ".read": "auth != null && auth.token.email == 'ays.apk.pubg@gmail.com' && auth.token.email_verified == true",
     "$rid": {
-      ".write": "auth != null && ((auth.token.email == 'ays.apk.pubg@gmail.com' && auth.token.email_verified == true && !newData.exists()) || (!data.exists() && newData.child('reporterUid').val() == auth.uid))",
-      ".validate": "newData.hasChildren(['type', 'reporterUid', 'reportedUid', 'note', 'time']) && newData.child('reporterUid').val() == auth.uid && newData.child('reportedUid').isString() && newData.child('reportedUid').val() != auth.uid && root.child('users').child(newData.child('reportedUid').val()).exists() && newData.child('note').isString() && newData.child('note').val().length <= 500 && newData.child('time').val() == now && (newData.child('type').val() == 'user' || (newData.child('type').val() == 'message' && newData.child('chatId').isString() && newData.child('messageId').isString() && newData.child('messageText').isString() && ((newData.child('chatType').val() == 'private' && newData.child('chatId').val().contains(auth.uid) && root.child('chats').child(newData.child('chatId').val()).child('messages').child(newData.child('messageId').val()).child('sender').val() == newData.child('reportedUid').val() && root.child('chats').child(newData.child('chatId').val()).child('messages').child(newData.child('messageId').val()).child('text').val() == newData.child('messageText').val()) || (newData.child('chatType').val() == 'group' && root.child('group_members').child(newData.child('chatId').val()).child(auth.uid).exists() && root.child('group_messages').child(newData.child('chatId').val()).child(newData.child('messageId').val()).child('sender').val() == newData.child('reportedUid').val() && root.child('group_messages').child(newData.child('chatId').val()).child(newData.child('messageId').val()).child('text').val() == newData.child('messageText').val()))))",
+      ".write": "auth != null && ((auth.token.email == 'ays.apk.pubg@gmail.com' && auth.token.email_verified == true) || (!data.exists() && newData.child('reporterUid').val() == auth.uid))",
+      ".validate": "(auth.token.email == 'ays.apk.pubg@gmail.com' && auth.token.email_verified == true && data.exists()) || (newData.hasChildren(['type', 'reporterUid', 'reportedUid', 'note', 'time']) && newData.child('reporterUid').val() == auth.uid && newData.child('reportedUid').isString() && newData.child('reportedUid').val() != auth.uid && root.child('users').child(newData.child('reportedUid').val()).exists() && newData.child('note').isString() && newData.child('note').val().length <= 500 && newData.child('time').val() == now && (newData.child('type').val() == 'user' || (newData.child('type').val() == 'message' && newData.child('chatId').isString() && newData.child('messageId').isString() && newData.child('messageText').isString() && ((newData.child('chatType').val() == 'private' && newData.child('chatId').val().contains(auth.uid) && root.child('chats').child(newData.child('chatId').val()).child('messages').child(newData.child('messageId').val()).child('sender').val() == newData.child('reportedUid').val() && root.child('chats').child(newData.child('chatId').val()).child('messages').child(newData.child('messageId').val()).child('text').val() == newData.child('messageText').val()) || (newData.child('chatType').val() == 'group' && root.child('group_members').child(newData.child('chatId').val()).child(auth.uid).exists() && root.child('group_messages').child(newData.child('chatId').val()).child(newData.child('messageId').val()).child('sender').val() == newData.child('reportedUid').val() && root.child('group_messages').child(newData.child('chatId').val()).child(newData.child('messageId').val()).child('text').val() == newData.child('messageText').val())))))",
       "type": { ".validate": "newData.isString()" },
       "reporterUid": { ".validate": "newData.isString()" },
       "reportedUid": { ".validate": "newData.isString()" },
@@ -13,17 +13,27 @@
       "chatId": { ".validate": "newData.isString()" },
       "messageId": { ".validate": "newData.isString()" },
       "messageText": { ".validate": "newData.isString()" },
+      "notifId": { ".validate": "newData.isString() && newData.val().length <= 200" },
+      "status": { ".validate": "newData.isString() && (newData.val() == 'new' || newData.val() == 'processing' || newData.val() == 'done')" },
+      "result": { ".validate": "newData.isString() && (newData.val() == 'none' || newData.val() == 'warning' || newData.val() == 'message_deleted' || newData.val() == 'user_banned' || newData.val() == 'rejected')" },
+      "resultText": { ".validate": "newData.isString() && newData.val().length <= 500" },
+      "processedAt": { ".validate": "newData.isNumber()" },
       "$other": { ".validate": false }
     }
   },
   "feedback": {
     ".read": "auth != null && auth.token.email == 'ays.apk.pubg@gmail.com' && auth.token.email_verified == true",
     "$fid": {
-      ".write": "auth != null && ((auth.token.email == 'ays.apk.pubg@gmail.com' && auth.token.email_verified == true && !newData.exists()) || (!data.exists() && newData.child('uid').val() == auth.uid))",
-      ".validate": "newData.hasChildren(['uid', 'text', 'time']) && newData.child('uid').val() == auth.uid && newData.child('time').val() == now",
+      ".write": "auth != null && ((auth.token.email == 'ays.apk.pubg@gmail.com' && auth.token.email_verified == true) || (!data.exists() && newData.child('uid').val() == auth.uid))",
+      ".validate": "(auth.token.email == 'ays.apk.pubg@gmail.com' && auth.token.email_verified == true && data.exists()) || (newData.hasChildren(['uid', 'text', 'time']) && newData.child('uid').val() == auth.uid && newData.child('time').val() == now)",
       "uid": { ".validate": "newData.isString()" },
       "text": { ".validate": "newData.isString() && newData.val().length > 0 && newData.val().length <= 1000" },
       "time": { ".validate": "newData.isNumber()" },
+      "notifId": { ".validate": "newData.isString() && newData.val().length <= 200" },
+      "status": { ".validate": "newData.isString() && (newData.val() == 'new' || newData.val() == 'processing' || newData.val() == 'done')" },
+      "result": { ".validate": "newData.isString() && (newData.val() == 'none' || newData.val() == 'accepted' || newData.val() == 'planned' || newData.val() == 'rejected')" },
+      "resultText": { ".validate": "newData.isString() && newData.val().length <= 500" },
+      "processedAt": { ".validate": "newData.isNumber()" },
       "$other": { ".validate": false }
     }
   }

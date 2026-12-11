@@ -4,9 +4,11 @@ import 'package:firebase_database/firebase_database.dart';
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'firebase_options.dart';
+import 'screens/account_manager.dart';
 import 'screens/app_settings.dart';
 import 'screens/auth_gate.dart';
 import 'screens/connection_banner.dart';
+import 'screens/share_intake.dart';
 import 'screens/transitions.dart';
 import 'widgets/update_checker.dart';
 
@@ -22,9 +24,16 @@ void main() async {
   );
   // حفظ البيانات (الرسائل وغيرها) محلياً في الجهاز حتى لا تُحمَّل من جديد
   FirebaseDatabase.instance.setPersistenceEnabled(true);
-  FirebaseDatabase.instance.setPersistenceCacheSizeBytes(100 * 1024 * 1024);
+  FirebaseDatabase.instance.setPersistenceCacheSizeBytes(20 * 1024 * 1024);
+  // حد ذاكرة الصور المفكوكة في الرام (الافتراضي أكبر بكثير)
+  PaintingBinding.instance.imageCache.maximumSizeBytes = 30 * 1024 * 1024;
+  PaintingBinding.instance.imageCache.maximumSize = 100;
   // مراقبة حالة الاتصال لإظهار شريط الانقطاع أعلى التطبيق
   ConnectionStatus.start();
+  // استقبال النصوص والروابط المشاركة من تطبيقات أخرى
+  ShareIntake.start();
+  // تحميل الحسابات المحفوظة بعد أول إطار، لأن التخزين المشفّر قد يبطئ الخيط الرئيسي على بعض الأجهزة
+  WidgetsBinding.instance.addPostFrameCallback((_) => AccountManager.start());
   // تحميل إعدادات المستخدم (ومنها الوضع الداكن) عند تسجيل الدخول أو الخروج
   FirebaseAuth.instance.authStateChanges().listen((_) => AppSettings.load());
   runApp(const MyApp());
@@ -104,6 +113,7 @@ class MyApp extends StatelessWidget {
     return ValueListenableBuilder<bool>(
       valueListenable: AppSettings.darkMode,
       builder: (context, dark, _) => MaterialApp(
+        navigatorKey: kAppNavigatorKey,
         debugShowCheckedModeBanner: false,
         theme: _lightTheme(),
         darkTheme: _darkTheme(),

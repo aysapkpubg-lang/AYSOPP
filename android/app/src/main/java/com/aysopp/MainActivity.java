@@ -30,9 +30,77 @@ public class MainActivity extends FlutterActivity {
   // قناة رقم الإصدار: تقرأ الإصدار من إعدادات التطبيق نفسها (من pubspec.yaml)
   private static final String VERSION_CHANNEL = "aysopp/app_version";
 
+  // قناة المشاركة: نص أو رابط أرسله المستخدم من تطبيق آخر
+  private static final String SHARE_CHANNEL = "aysopp/share";
+  private String pendingShare;
+  private MethodChannel shareChannel;
+
+  // يقرأ النص من نية المشاركة (ACTION_SEND بنوع text/plain)
+  private static String readSharedText(Intent intent) {
+    if (intent == null || !Intent.ACTION_SEND.equals(intent.getAction())) return null;
+    if (!"text/plain".equals(intent.getType())) return null;
+    CharSequence text = intent.getCharSequenceExtra(Intent.EXTRA_TEXT);
+    return text == null ? null : text.toString();
+  }
+
+  // بصمة شهادة توقيع التطبيق المثبّت كما يراها النظام (SHA-1 و SHA-256)
+  private static String toHex(byte[] bytes) {
+    StringBuilder sb = new StringBuilder();
+    for (int i = 0; i < bytes.length; i++) {
+      if (i > 0) sb.append(':');
+      sb.append(String.format("%02X", bytes[i] & 0xFF));
+    }
+    return sb.toString();
+  }
+
+  private java.util.HashMap<String, Object> readSigningFingerprints() throws Exception {
+    PackageManager pm = getPackageManager();
+    android.content.pm.Signature[] signatures;
+    if (Build.VERSION.SDK_INT >= 28) {
+      android.content.pm.PackageInfo info =
+          pm.getPackageInfo(getPackageName(), PackageManager.GET_SIGNING_CERTIFICATES);
+      signatures = info.signingInfo == null ? null : info.signingInfo.getApkContentsSigners();
+    } else {
+      android.content.pm.PackageInfo info =
+          pm.getPackageInfo(getPackageName(), PackageManager.GET_SIGNATURES);
+      signatures = info.signatures;
+    }
+    java.util.ArrayList<String> sha1 = new java.util.ArrayList<>();
+    java.util.ArrayList<String> sha256 = new java.util.ArrayList<>();
+    if (signatures != null) {
+      for (android.content.pm.Signature s : signatures) {
+        byte[] cert = s.toByteArray();
+        sha1.add(toHex(java.security.MessageDigest.getInstance("SHA-1").digest(cert)));
+        sha256.add(toHex(java.security.MessageDigest.getInstance("SHA-256").digest(cert)));
+      }
+    }
+    java.util.HashMap<String, Object> map = new java.util.HashMap<>();
+    map.put("package", getPackageName());
+    map.put("sha1", sha1);
+    map.put("sha256", sha256);
+    return map;
+  }
+
+  @Override
+  protected void onNewIntent(Intent intent) {
+    super.onNewIntent(intent);
+    setIntent(intent);
+    String text = readSharedText(intent);
+    if (text == null) return;
+    if (shareChannel != null) {
+      shareChannel.invokeMethod("onShare", text);
+    } else {
+      pendingShare = text;
+    }
+  }
+
   @Override
   protected void onCreate(Bundle savedInstanceState) {
     super.onCreate(savedInstanceState);
+    // نقرأ المشاركة فقط عند الفتح الأول، لا عند إعادة إنشاء النشاط حتى لا تتكرر
+    if (savedInstanceState == null) {
+      pendingShare = readSharedText(getIntent());
+    }
     // قناة الرسائل بأهمية عالية. الاسم الجديد يضمن إنشاء قناة جديدة بالإعدادات الافتراضية المنبثقة،
     // لأن أندرويد لا يغيّر إعدادات قناة موجودة مسبقاً.
     if (Build.VERSION.SDK_INT >= 26) {
@@ -46,9 +114,52 @@ public class MainActivity extends FlutterActivity {
     }
   }
 
+  private VoiceChannel voice;
+
+  @Override
+  protected void onStop() {
+    if (voice != null) voice.release();
+    super.onStop();
+  }
+
   @Override
   public void configureFlutterEngine(@NonNull FlutterEngine flutterEngine) {
     super.configureFlutterEngine(flutterEngine);
+
+    // قناة الرسائل الصوتية
+    voice = new VoiceChannel(this, flutterEngine.getDartExecutor().getBinaryMessenger());
+
+    shareChannel = new MethodChannel(flutterEngine.getDartExecutor().getBinaryMessenger(), SHARE_CHANNEL);
+    shareChannel.setMethodCallHandler((call, result) -> {
+      if (!"getPendingShare".equals(call.method)) {
+        result.notImplemented();
+        return;
+      }
+      String text = pendingShare;
+      pendingShare = null;
+      result.success(text);
+    });
+
+    // قناة أصوات المحادثة: التشغيل وإعداد تفعيلها
+    ChatSoundPlayer sounds = new ChatSoundPlayer(this);
+    new MethodChannel(flutterEngine.getDartExecutor().getBinaryMessenger(), "aysopp/sounds")
+        .setMethodCallHandler((call, result) -> {
+          switch (call.method) {
+            case "play":
+              sounds.play("receive".equals(call.argument("kind")));
+              result.success(true);
+              break;
+            case "isEnabled":
+              result.success(sounds.isEnabled());
+              break;
+            case "setEnabled":
+              sounds.setEnabled(Boolean.TRUE.equals(call.argument("value")));
+              result.success(true);
+              break;
+            default:
+              result.notImplemented();
+          }
+        });
 
     new MethodChannel(flutterEngine.getDartExecutor().getBinaryMessenger(), OPEN_URL_CHANNEL)
         .setMethodCallHandler((call, result) -> {
@@ -97,6 +208,20 @@ public class MainActivity extends FlutterActivity {
               break;
             default:
               result.notImplemented();
+          }
+        });
+
+    // قناة بصمة التوقيع: تُظهر SHA-1 و SHA-256 للنسخة المثبتة
+    new MethodChannel(flutterEngine.getDartExecutor().getBinaryMessenger(), "aysopp/signature")
+        .setMethodCallHandler((call, result) -> {
+          if (!"get".equals(call.method)) {
+            result.notImplemented();
+            return;
+          }
+          try {
+            result.success(readSigningFingerprints());
+          } catch (Exception e) {
+            result.error("no_signature", String.valueOf(e.getMessage()), null);
           }
         });
 

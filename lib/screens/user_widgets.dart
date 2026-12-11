@@ -3,8 +3,9 @@ import 'dart:async';
 import 'package:firebase_database/firebase_database.dart';
 import 'package:flutter/material.dart';
 import 'avatar_service.dart';
-import 'avatar_frames.dart';
 import 'user_profile_screen.dart';
+import 'profile_preview.dart';
+import 'name_colors.dart';
 
 /// بيانات مستخدم مبسّطة تُقرأ من users/uid
 class UserInfo {
@@ -12,37 +13,39 @@ class UserInfo {
   final String name;
   final String username;
   final bool verified;
-  // رقم الباقة (0 = لا باقة) وهل أخفى المستخدم شارة البرونز
-  final int tier;
-  final bool badgeHidden;
+  // معرّف لون الاسم المختار (null = لم يختر)، ويُحترم فقط إن منحه المشرف لصاحب الحساب
+  final String? nameColor;
   // مظهر الفقاعة المختار (null = لم يختر)
   final String? bubbleStyle;
-  // إطار صورة الحساب المختار (null = لم يختر)
-  final String? avatarFrame;
-  // بانر الحساب المختار (null = لم يختر)
-  final String? banner;
   // الصورة الشخصية المفكوكة ترميزها (null = لا توجد صورة)
   final ImageProvider? avatarImage;
+  // مستوى الباقة الممنوحة من المشرف (0 = بدون باقة)
+  final int tier;
+  // إخفاء شارة الباقة بجانب الاسم (تظهر علامة التوثيق بدلاً منها)
+  final bool badgeHidden;
+  // معرّف بانر الحساب المختار (null = بدون بانر)
+  final String? banner;
 
   const UserInfo({
     required this.uid,
     required this.name,
     required this.username,
     required this.verified,
+    this.nameColor,
+    this.bubbleStyle,
+    this.avatarImage,
     this.tier = 0,
     this.badgeHidden = false,
-    this.bubbleStyle,
-    this.avatarFrame,
     this.banner,
-    this.avatarImage,
   });
 
   factory UserInfo.fromValue(String uid, Object? value,
       {String? bubbleStyle,
-      String? avatarFrame,
-      String? banner,
-      ImageProvider? avatarImage}) {
+      Set<String> nameColorGrants = const {},
+      ImageProvider? avatarImage,
+      String? banner}) {
     final m = value is Map ? value : const {};
+    final chosen = m['nameColor'] is String ? m['nameColor'] as String : null;
     final rawTier = m['tier'];
     return UserInfo(
       uid: uid,
@@ -51,14 +54,19 @@ class UserInfo {
       verified: m['isVerified'] == true,
       tier: rawTier is num ? rawTier.toInt() : 0,
       badgeHidden: m['badgeHidden'] == true,
-      bubbleStyle: bubbleStyle,
-      avatarFrame: avatarFrame,
       banner: banner,
+      // اللون لا يُطبَّق إلا إن كان ممنوحاً من المشرف
+      nameColor: chosen != null && nameColorGrants.contains(chosen)
+          ? chosen
+          : null,
+      bubbleStyle: bubbleStyle,
       avatarImage: avatarImage,
     );
   }
 
   String get shownName => name.isEmpty ? 'مستخدم بدون اسم' : name;
+  // لون الاسم المطبّق (null = اللون العادي)
+  Color? get nameTint => nameColorFor(nameColor);
   String get initial => name.isNotEmpty ? name[0] : '?';
 
   // المقارنة بالقيمة: لا إعادة بناء إذا وصلت نفس البيانات
@@ -69,10 +77,10 @@ class UserInfo {
       other.name == name &&
       other.username == username &&
       other.verified == verified &&
+      other.nameColor == nameColor &&
+      other.bubbleStyle == bubbleStyle &&
       other.tier == tier &&
       other.badgeHidden == badgeHidden &&
-      other.bubbleStyle == bubbleStyle &&
-      other.avatarFrame == avatarFrame &&
       other.banner == banner &&
       identical(other.avatarImage, avatarImage);
 
@@ -82,12 +90,12 @@ class UserInfo {
         name,
         username,
         verified,
+        nameColor,
+        bubbleStyle,
+        avatarImage,
         tier,
         badgeHidden,
-        bubbleStyle,
-        avatarFrame,
         banner,
-        avatarImage,
       );
 }
 
@@ -98,14 +106,14 @@ class _UserEntry {
   StreamSubscription<DatabaseEvent>? _sub;
   StreamSubscription<DatabaseEvent>? _styleSub;
   StreamSubscription<DatabaseEvent>? _avatarSub;
-  StreamSubscription<DatabaseEvent>? _frameSub;
+  StreamSubscription<DatabaseEvent>? _colorGrantsSub;
   StreamSubscription<DatabaseEvent>? _bannerSub;
   Timer? _idle;
   int _refs = 0;
   Object? _userValue;
   String? _style;
-  String? _frame;
   String? _banner;
+  Set<String> _colorGrants = const {};
   // الصورة مفكوكة الترميز مرة واحدة فقط عند تغيّرها، لتبقى نفس المرجع بين التحديثات
   ImageProvider? _avatarImage;
 
@@ -116,9 +124,9 @@ class _UserEntry {
       uid,
       _userValue,
       bubbleStyle: _style,
-      avatarFrame: _frame,
-      banner: _banner,
+      nameColorGrants: _colorGrants,
       avatarImage: _avatarImage,
+      banner: _banner,
     );
   }
 
@@ -150,22 +158,28 @@ class _UserEntry {
       },
       onError: (_) {},
     );
-    // إطار صورة الحساب: يظهر لكل من يرى المستخدم ويتحدّث لحظياً
-    _frameSub ??=
-        FirebaseDatabase.instance.ref('user_avatar_frame/$uid').onValue.listen(
+    // ألوان الأسماء الممنوحة من المشرف: لا يظهر اللون لأحد إلا إن كان ممنوحاً
+    _colorGrantsSub ??=
+        FirebaseDatabase.instance.ref('user_name_colors/$uid').onValue.listen(
       (e) {
+        final granted = <String>{};
         final v = e.snapshot.value;
-        _frame = v is String ? v : null;
+        if (v is Map) {
+          v.forEach((k, val) {
+            if (val == true) granted.add(k.toString());
+          });
+        }
+        _colorGrants = granted;
         _emit();
       },
       onError: (_) {},
     );
-    // بانر الحساب: يظهر أعلى الصفحة الشخصية ويتحدّث لحظياً
+    // بانر الحساب: يتحدّث لحظياً عند تغييره
     _bannerSub ??=
         FirebaseDatabase.instance.ref('user_banner/$uid').onValue.listen(
       (e) {
         final v = e.snapshot.value;
-        _banner = v is String ? v : null;
+        _banner = v is String && v.isNotEmpty ? v : null;
         _emit();
       },
       onError: (_) {},
@@ -182,8 +196,8 @@ class _UserEntry {
       _styleSub = null;
       _avatarSub?.cancel();
       _avatarSub = null;
-      _frameSub?.cancel();
-      _frameSub = null;
+      _colorGrantsSub?.cancel();
+      _colorGrantsSub = null;
       _bannerSub?.cancel();
       _bannerSub = null;
     });
@@ -255,27 +269,56 @@ class PresenceLive extends StatefulWidget {
 }
 
 class _PresenceLiveState extends State<PresenceLive> {
-  late Stream<DatabaseEvent> _stream = _open();
+  StreamSubscription<DatabaseEvent>? _presenceSub;
+  StreamSubscription<DatabaseEvent>? _lastSeenSub;
+  Map<dynamic, dynamic> _presence = {};
+  Object? _lastSeen;
 
-  Stream<DatabaseEvent> _open() =>
-      FirebaseDatabase.instance.ref('presence/${widget.uid}').onValue;
+  @override
+  void initState() {
+    super.initState();
+    _subscribe();
+  }
+
+  // الاتصال يُقرأ من presence، وآخر ظهور من last_seen لأن له قواعد خصوصية مستقلة
+  void _subscribe() {
+    _presenceSub?.cancel();
+    _lastSeenSub?.cancel();
+    _presence = {};
+    _lastSeen = null;
+    final db = FirebaseDatabase.instance;
+    _presenceSub = db.ref('presence/${widget.uid}').onValue.listen((e) {
+      final v = e.snapshot.value;
+      if (mounted) setState(() => _presence = v is Map ? v : {});
+    }, onError: (_) {});
+    _lastSeenSub = db.ref('last_seen/${widget.uid}').onValue.listen((e) {
+      if (mounted) setState(() => _lastSeen = e.snapshot.value);
+    }, onError: (_) {
+      // الخصوصية تمنع القراءة: نُخفي آخر ظهور فقط ويبقى الاتصال كما هو
+      if (mounted) setState(() => _lastSeen = null);
+    });
+  }
 
   @override
   void didUpdateWidget(PresenceLive oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.uid != widget.uid) _stream = _open();
+    if (oldWidget.uid != widget.uid) _subscribe();
+  }
+
+  @override
+  void dispose() {
+    _presenceSub?.cancel();
+    _lastSeenSub?.cancel();
+    super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
-    return StreamBuilder<DatabaseEvent>(
-      key: ValueKey(widget.uid),
-      stream: _stream,
-      builder: (context, snap) {
-        final v = snap.data?.snapshot.value;
-        return widget.builder(context, v is Map ? v : null);
-      },
-    );
+    final data = <dynamic, dynamic>{
+      ..._presence,
+      if (_lastSeen is int) 'lastSeen': _lastSeen,
+    };
+    return widget.builder(context, data.isEmpty ? null : data);
   }
 }
 
@@ -303,12 +346,14 @@ class UserAvatar extends StatelessWidget {
   final UserInfo user;
   final double radius;
   final bool openProfileOnTap;
+  final bool previewOnLongPress;
 
   const UserAvatar({
     super.key,
     required this.user,
     this.radius = 20,
     this.openProfileOnTap = true,
+    this.previewOnLongPress = true,
   });
 
   @override
@@ -342,32 +387,17 @@ class UserAvatar extends StatelessWidget {
             ),
           );
 
-    // الصورة تبقى بحجمها الكامل، والإطار يُرسم حولها من الخارج.
-    // مساحة الصورة في التخطيط لا تتغير، فلا يختل ترتيب القوائم.
-    final inset = avatarFrameInset(user.avatarFrame);
-    Widget? framed;
-    if (inset != null) {
-      final outer = radius * 2 / (1 - inset * 2);
-      final frame = buildAvatarFrame(user.avatarFrame, outer, photo(radius));
-      if (frame != null) {
-        framed = SizedBox(
-          width: radius * 2,
-          height: radius * 2,
-          child: OverflowBox(
-            minWidth: outer,
-            maxWidth: outer,
-            minHeight: outer,
-            maxHeight: outer,
-            child: frame,
-          ),
-        );
-      }
-    }
-    final avatar = framed ?? photo(radius);
+    final avatar = photo(radius);
 
-    if (!openProfileOnTap) return avatar;
+    if (!openProfileOnTap && !previewOnLongPress) return avatar;
+    // عند ترك الضغطة العادية فارغة تصل إلى عنصر القائمة كما كانت
     return GestureDetector(
-      onTap: () => openUserProfile(context, user.uid),
+      onTap: openProfileOnTap
+          ? () => openUserProfile(context, user.uid)
+          : null,
+      onLongPress: previewOnLongPress
+          ? () => showProfilePreview(context, user.uid)
+          : null,
       child: avatar,
     );
   }

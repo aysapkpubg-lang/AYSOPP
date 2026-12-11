@@ -14,8 +14,6 @@ class BubbleStyleInfo {
   final Widget Function() previewBuilder;
   // true: متاحة تلقائياً للحسابات الموثقة فقط
   final bool verifiedOnly;
-  // رقم الباقة المطلوبة (1 = برونز)، وnull يعني أنها لا تعتمد على الباقة
-  final int? minTier;
 
   const BubbleStyleInfo({
     required this.id,
@@ -23,7 +21,6 @@ class BubbleStyleInfo {
     required this.description,
     required this.previewBuilder,
     this.verifiedOnly = false,
-    this.minTier,
   });
 }
 
@@ -51,42 +48,43 @@ final List<BubbleStyleInfo> bubbleStyles = [
   ),
 ];
 
-// الفقاعات الفاخرة: تظهر للموثقين، أو لمن منحه الأدمن إياها، أو لمن بلغت باقته minTier
+// الفقاعات الفاخرة: تظهر للموثقين (فقاعة الموثق)، أو لمن منحه المشرف إياها
 final List<BubbleStyleInfo> luxuryStyles = [
   BubbleStyleInfo(
     id: 'glass_check',
     name: 'أزرق زجاجي',
     description: 'أزرق لامع مع علامة صح مزدوجة',
-    minTier: 2,
     previewBuilder: () => bubbleForStyle('glass_check', _demoText)!,
   ),
   BubbleStyleInfo(
     id: 'glass_sky',
     name: 'سماوي لامع',
     description: 'سماوي زجاجي مع نجوم وشرارة',
-    minTier: 2,
     previewBuilder: () => bubbleForStyle('glass_sky', _demoText)!,
   ),
   BubbleStyleInfo(
     id: 'egyptian',
     name: 'فقاعة مصرية',
     description: 'إطار ذهبي بلازورد وفيروز وقرص شمس مجنّح',
-    minTier: 2,
     previewBuilder: () => bubbleForStyle('egyptian', _demoText)!,
   ),
   BubbleStyleInfo(
     id: 'royal_gold',
     name: 'فقاعة ملكية',
     description: 'أسود وذهبي مع زخارف راقية',
-    minTier: 1,
     previewBuilder: () => bubbleForStyle('royal_gold', _demoText)!,
   ),
   BubbleStyleInfo(
     id: 'chrome',
     name: 'فقاعة كروم',
     description: 'معدن فضي وانعكاسات لامعة',
-    minTier: 1,
     previewBuilder: () => bubbleForStyle('chrome', _demoText)!,
+  ),
+  BubbleStyleInfo(
+    id: 'icy',
+    name: 'فقاعة ثلجية',
+    description: 'زجاج أزرق مغطى بالصقيع، وتأثير إرسال من اليمين إلى اليسار',
+    previewBuilder: () => bubbleForStyle('icy', _demoText)!,
   ),
   BubbleStyleInfo(
     id: 'royal',
@@ -125,7 +123,6 @@ class BubbleSettingsScreen extends StatelessWidget {
     final uid = FirebaseAuth.instance.currentUser!.uid;
     final ref = FirebaseDatabase.instance.ref('user_bubble_style/$uid');
     final verifiedRef = FirebaseDatabase.instance.ref('users/$uid/isVerified');
-    final tierRef = FirebaseDatabase.instance.ref('users/$uid/tier');
     final grantsRef = FirebaseDatabase.instance.ref('user_luxury_bubbles/$uid');
 
     return Directionality(
@@ -165,12 +162,6 @@ class BubbleSettingsScreen extends StatelessWidget {
                 final isVerified = vSnap.data?.snapshot.value == true;
 
                 return StreamBuilder<DatabaseEvent>(
-                  stream: tierRef.onValue,
-                  builder: (context, tSnap) {
-                    final tierValue = tSnap.data?.snapshot.value;
-                    final tier = tierValue is num ? tierValue.toInt() : 0;
-
-                    return StreamBuilder<DatabaseEvent>(
                       stream: grantsRef.onValue,
                       builder: (context, gSnap) {
                         // الفقاعات الفاخرة الممنوحة يدوياً لهذا الحساب
@@ -182,11 +173,10 @@ class BubbleSettingsScreen extends StatelessWidget {
                           });
                         }
 
-                        // المتاح: الموثقة للموثقين، وحسب الباقة، والممنوحة يدوياً
+                        // المتاح: الموثقة للموثقين، والممنوحة يدوياً من المشرف
                         final available = luxuryStyles
                             .where((s) =>
                                 (s.verifiedOnly && isVerified) ||
-                                (s.minTier != null && tier >= s.minTier!) ||
                                 granted.contains(s.id))
                             .toList();
 
@@ -225,8 +215,6 @@ class BubbleSettingsScreen extends StatelessWidget {
                         );
                       },
                     );
-                  },
-                );
               },
             );
           },

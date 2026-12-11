@@ -1,7 +1,9 @@
 import 'package:firebase_auth/firebase_auth.dart';
-import 'package:firebase_database/firebase_database.dart';
 import 'package:flutter/material.dart';
+import 'account_manager.dart';
+import 'social_auth.dart';
 import 'username.dart';
+import 'verify_email_screen.dart';
 
 class LoginScreen extends StatefulWidget {
   const LoginScreen({super.key});
@@ -40,10 +42,7 @@ class _LoginScreenState extends State<LoginScreen> {
     setState(() => _loading = true);
     try {
       if (_isLogin) {
-        await FirebaseAuth.instance.signInWithEmailAndPassword(
-          email: _email.text.trim(),
-          password: _password.text.trim(),
-        );
+        await _login();
         return;
       }
       await _register();
@@ -71,25 +70,35 @@ class _LoginScreenState extends State<LoginScreen> {
       return;
     }
 
-    // إنشاء الحساب أولاً، لأن قواعد البيانات تتطلب تسجيل الدخول
+    final password = _password.text.trim();
     final cred = await FirebaseAuth.instance.createUserWithEmailAndPassword(
       email: _email.text.trim(),
-      password: _password.text.trim(),
+      password: password,
     );
-    final uid = cred.user!.uid;
+    final user = cred.user!;
+    // نحفظ الحساب على الجهاز ليمكن التبديل إليه لاحقاً
+    await AccountManager.rememberPassword(user, password);
 
-    // حجز الاسم بشكل ذري، فإن كان مستخدماً نحذف الحساب الذي أُنشئ للتو
-    final claimed = await claimUsername(uid, _username.text);
-    if (!claimed) {
-      await cred.user!.delete();
-      _showError('اسم المستخدم مستخدم، اختر اسماً آخر');
-      return;
-    }
+    // لا تُكتب بيانات في قاعدة البيانات قبل التحقق، ونحفظها مؤقتاً على الجهاز
+    await savePendingRegistration(
+      uid: user.uid,
+      name: name,
+      username: _username.text.trim(),
+    );
+    await user.sendEmailVerification();
+    // بعد إنشاء الحساب تظهر تلقائياً شاشة التحقق من البريد (AuthGate)
+  }
 
-    await FirebaseDatabase.instance.ref('users/$uid').set({
-      'name': name,
-      'username': _username.text.trim().toLowerCase(),
-    });
+  Future<void> _login() async {
+    // بعد الدخول، AuthGate يختار: شاشة التحقق لغير الموثّق، أو إكمال الحساب ثم التطبيق
+    final password = _password.text.trim();
+    final cred = await FirebaseAuth.instance.signInWithEmailAndPassword(
+      email: _email.text.trim(),
+      password: password,
+    );
+    // نحفظ كلمة المرور مشفّرة على الجهاز للتبديل السريع بين الحسابات
+    final user = cred.user;
+    if (user != null) await AccountManager.rememberPassword(user, password);
   }
 
   // إرسال رابط إعادة تعيين كلمة المرور إلى البريد المدخل
@@ -442,12 +451,90 @@ class _LoginScreenState extends State<LoginScreen> {
     );
   }
 
+  // تسجيل الدخول بحساب Google
+  Future<void> _googleSignIn() async {
+    if (_loading) return;
+    setState(() => _loading = true);
+    try {
+      await signInWithGoogle();
+      // AuthGate يكمل الباقي تلقائياً عند تغيّر حالة الدخول
+    } on FirebaseAuthException catch (e) {
+      _showError(_authMessage(e));
+    } catch (e) {
+      _showError('تعذر تسجيل الدخول بحساب Google: $e');
+    } finally {
+      if (mounted) setState(() => _loading = false);
+    }
+  }
+
+  Widget _socialButton({
+    required String label,
+    required IconData icon,
+    required VoidCallback onTap,
+  }) {
+    return Container(
+      height: 52,
+      decoration: BoxDecoration(
+        color: Colors.white.withOpacity(0.07),
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: Colors.white.withOpacity(0.10)),
+      ),
+      child: Material(
+        color: Colors.transparent,
+        child: InkWell(
+          borderRadius: BorderRadius.circular(16),
+          onTap: _loading ? null : onTap,
+          child: Row(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              Icon(icon, color: Colors.white, size: 20),
+              const SizedBox(width: 10),
+              Text(
+                label,
+                style: const TextStyle(
+                  fontSize: 14,
+                  fontWeight: FontWeight.w600,
+                  color: Colors.white,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _socialSection() {
+    return Column(
+      children: [
+        Row(
+          children: [
+            Expanded(child: Divider(color: Colors.white.withOpacity(0.15))),
+            const Padding(
+              padding: EdgeInsets.symmetric(horizontal: 10),
+              child: Text('أو',
+                  style: TextStyle(color: Colors.white54, fontSize: 12)),
+            ),
+            Expanded(child: Divider(color: Colors.white.withOpacity(0.15))),
+          ],
+        ),
+        const SizedBox(height: 14),
+        _socialButton(
+          label: 'المتابعة بحساب Google',
+          icon: Icons.g_mobiledata_rounded,
+          onTap: _googleSignIn,
+        ),
+      ],
+    );
+  }
+
   Widget _content() {
     return Column(
       mainAxisSize: MainAxisSize.min,
       children: [
         _logo(),
         const SizedBox(height: 28),
+        const SavedAccountsCard(),
         Container(
           padding: const EdgeInsets.fromLTRB(20, 20, 20, 16),
           decoration: BoxDecoration(
@@ -571,6 +658,8 @@ class _LoginScreenState extends State<LoginScreen> {
                   const SizedBox(height: 12),
                 const SizedBox(height: 4),
                 _submitButton(),
+                const SizedBox(height: 18),
+                _socialSection(),
                 const SizedBox(height: 10),
                 TextButton(
                   onPressed: _loading ? null : () => _switchMode(!_isLogin),

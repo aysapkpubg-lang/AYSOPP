@@ -16,70 +16,73 @@ class VerifiedBadge extends StatelessWidget {
   }
 }
 
-/// شارة باقة البرونز: ميدالية نحاسية بتدرج خفيف
-class BronzeBadge extends StatelessWidget {
+/// شارة الباقة بجانب الاسم: برونز، بريميوم (ذهبية)، بريميوم بلس (جليدية)
+class TierBadge extends StatelessWidget {
+  final int tier;
   final double size;
 
-  const BronzeBadge({super.key, this.size = 16});
+  const TierBadge({super.key, required this.tier, this.size = 16});
+
+  Color get _color {
+    switch (tier) {
+      case 1:
+        return const Color(0xFFCD8B4A); // برونز
+      case 2:
+        return const Color(0xFFF2B705); // بريميوم ذهبي
+      default:
+        return const Color(0xFF2F86C8); // بريميوم بلس وما فوق
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
-    return Container(
-      width: size + 4,
-      height: size + 4,
-      decoration: const BoxDecoration(
-        shape: BoxShape.circle,
-        gradient: LinearGradient(
-          begin: Alignment.topRight,
-          end: Alignment.bottomLeft,
-          colors: [Color(0xFFD9A066), Color(0xFFA86B35), Color(0xFF6B4020)],
-        ),
-      ),
-      child: Icon(
-        Icons.military_tech_rounded,
-        size: size - 2,
-        color: Colors.white,
-      ),
-    );
+    return Icon(Icons.workspace_premium, size: size, color: _color);
   }
 }
 
-/// اسم + الشارة بجانبه.
-/// الأولوية: شارة البرونز لأصحاب الباقات ما لم يخفها المستخدم،
-/// وإن كانت مخفية أو لا توجد باقة تظهر علامة التوثيق إن كان الحساب موثقاً.
+/// اسم + علامة التوثيق بجانبه إن كان الحساب موثقاً.
+/// إن كان للحساب باقة ولم يُخفِ شارتها تظهر شارة الباقة، وإلا تظهر علامة التوثيق.
 class NameWithBadge extends StatelessWidget {
   final String name;
   final bool verified;
-  // رقم الباقة (0 = لا باقة)
-  final int tier;
-  // true إذا أخفى المستخدم شارة البرونز
-  final bool badgeHidden;
   final TextStyle? style;
   final double badgeSize;
+  // لون الاسم الممنوح من المشرف، null = اللون الافتراضي للنص
+  final Color? nameColor;
+  // مستوى الباقة (0 = بدون باقة)
+  final int tier;
+  // المستخدم أخفى شارة الباقة
+  final bool badgeHidden;
 
   const NameWithBadge({
     super.key,
     required this.name,
     required this.verified,
-    this.tier = 0,
-    this.badgeHidden = false,
     this.style,
     this.badgeSize = 16,
+    this.nameColor,
+    this.tier = 0,
+    this.badgeHidden = false,
   });
-
-  bool get _showBronze => tier >= 1 && !badgeHidden;
 
   @override
   Widget build(BuildContext context) {
+    final showTier = tier >= 1 && !badgeHidden;
     return Row(
       mainAxisSize: MainAxisSize.min,
       children: [
         Flexible(
-          child: Text(name, style: style, overflow: TextOverflow.ellipsis),
+          child: Text(
+            name,
+            style: nameColor == null
+                ? style
+                : (style ?? const TextStyle()).copyWith(color: nameColor),
+            overflow: TextOverflow.ellipsis,
+          ),
         ),
-        if (_showBronze) ...[
+        if (showTier) ...[
           const SizedBox(width: 4),
-          BronzeBadge(size: badgeSize),
+          TierBadge(tier: tier, size: badgeSize),
         ] else if (verified) ...[
           const SizedBox(width: 4),
           VerifiedBadge(size: badgeSize),

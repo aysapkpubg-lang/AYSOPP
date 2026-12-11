@@ -31,8 +31,34 @@ const List<_TierInfo> _tiers = [
       'التخصيص مع معاينة المظهر قبل تطبيقه',
     ],
   ),
-  _TierInfo(level: 2, name: 'بريميوم', looks: [], features: []),
-  _TierInfo(level: 3, name: 'بريميوم بلس', looks: [], features: []),
+  _TierInfo(
+    level: 2,
+    name: 'بريميوم',
+    looks: [
+      'الإطار الفرعوني لصورة الحساب',
+      'إطار النيون المداري لصورة الحساب',
+    ],
+    features: [
+      'جميع مزايا ومظاهر باقة برونز',
+      'تأثير الإرسال الذهبي عند استخدام الفقاعة المصرية',
+      'شارة بريميوم الذهبية بجانب الاسم',
+      'ألوان مخصصة لاسمك في الدردشة',
+      'فقاعات الدردشة الفاخرة',
+    ],
+  ),
+  _TierInfo(
+    level: 3,
+    name: 'بريميوم بلس',
+    looks: [
+      'إطار الطبيعة لصورة الحساب',
+      'إطار الصقيع المتحرك لصورة الحساب',
+      'بانر قرية ثلجية متحرك',
+      'فقاعة ثلجية بتأثير إرسال من اليمين إلى اليسار',
+    ],
+    features: [
+      'جميع مزايا ومظاهر باقة بريميوم',
+    ],
+  ),
   _TierInfo(level: 4, name: 'VIP', looks: [], features: []),
   _TierInfo(level: 5, name: 'VIP Plus', looks: [], features: []),
   _TierInfo(level: 6, name: 'MAX', looks: [], features: []),
@@ -43,6 +69,20 @@ const List<Color> _bronzeGradient = [
   Color(0xFFD9A066),
   Color(0xFFA86B35),
   Color(0xFF6B4020),
+];
+
+// ألوان بريميوم: تدرج بنفسجي
+const List<Color> _premiumGradient = [
+  Color(0xFF9B6BFF),
+  Color(0xFF6A3FD6),
+  Color(0xFF3F1F8F),
+];
+
+// ألوان بريميوم بلس: تدرج جليدي أزرق
+const List<Color> _premiumPlusGradient = [
+  Color(0xFF5BC0EB),
+  Color(0xFF2F86C8),
+  Color(0xFF1A4F8A),
 ];
 
 class PackagesScreen extends StatelessWidget {
@@ -95,6 +135,25 @@ class _TierCard extends StatelessWidget {
   Widget build(BuildContext context) {
     if (tier.level == 1) {
       return _BronzeCard(tier: tier, isCurrent: tier.level == current);
+    }
+    if (tier.level == 2) {
+      return _BronzeCard(
+        tier: tier,
+        isCurrent: tier.level == current,
+        gradient: _premiumGradient,
+        shadowColor: const Color(0x552A1470),
+        icon: Icons.workspace_premium_rounded,
+      );
+    }
+
+    if (tier.level == 3) {
+      return _BronzeCard(
+        tier: tier,
+        isCurrent: tier.level == current,
+        gradient: _premiumPlusGradient,
+        shadowColor: const Color(0x552A6FA8),
+        icon: Icons.ac_unit_rounded,
+      );
     }
 
     final isCurrent = tier.level == current;
@@ -199,8 +258,17 @@ class _BadgeToggle extends StatelessWidget {
 class _BronzeCard extends StatelessWidget {
   final _TierInfo tier;
   final bool isCurrent;
+  final List<Color> gradient;
+  final Color shadowColor;
+  final IconData icon;
 
-  const _BronzeCard({required this.tier, required this.isCurrent});
+  const _BronzeCard({
+    required this.tier,
+    required this.isCurrent,
+    this.gradient = _bronzeGradient,
+    this.shadowColor = const Color(0x553A1E0A),
+    this.icon = Icons.military_tech_rounded,
+  });
 
   @override
   Widget build(BuildContext context) {
@@ -211,19 +279,19 @@ class _BronzeCard extends StatelessWidget {
       padding: const EdgeInsets.all(18),
       decoration: BoxDecoration(
         borderRadius: BorderRadius.circular(20),
-        gradient: const LinearGradient(
+        gradient: LinearGradient(
           begin: Alignment.topRight,
           end: Alignment.bottomLeft,
-          colors: _bronzeGradient,
+          colors: gradient,
         ),
         border: isCurrent
             ? Border.all(color: Colors.white, width: 2)
             : null,
-        boxShadow: const [
+        boxShadow: [
           BoxShadow(
-            color: Color(0x553A1E0A),
+            color: shadowColor,
             blurRadius: 14,
-            offset: Offset(0, 6),
+            offset: const Offset(0, 6),
           ),
         ],
       ),
@@ -238,8 +306,8 @@ class _BronzeCard extends StatelessWidget {
                   color: Colors.white.withValues(alpha: 0.18),
                   borderRadius: BorderRadius.circular(12),
                 ),
-                child: const Icon(
-                  Icons.military_tech_rounded,
+                child: Icon(
+                  icon,
                   color: Colors.white,
                   size: 22,
                 ),

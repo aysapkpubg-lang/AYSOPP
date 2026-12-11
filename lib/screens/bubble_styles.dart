@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'desert_bubble_frame.dart';
 import 'egyptian_bubble_frame.dart';
 import 'gear_bubble_frame.dart';
+import 'icy_bubble_frame.dart';
 import 'water_bubble_frame.dart';
 
 /// بناء فقاعات الدردشة المزخرفة (المظاهر العادية).
@@ -119,6 +120,9 @@ Widget? bubbleForStyle(String? id, Widget child) {
   }
   if (id == 'water') {
     return WaterBubbleFrame(child: child);
+  }
+  if (id == 'icy') {
+    return IcyBubbleFrame(child: child);
   }
   final look = id == null ? null : _looks[id];
   if (look == null) return null;

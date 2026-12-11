@@ -6,7 +6,7 @@ import 'user_profile_screen.dart';
 import 'user_widgets.dart';
 import 'verified_badge.dart';
 
-/// شاشة البحث: قسم للمستخدمين (بالاسم أو اليوزر) وقسم للجروبات
+/// شاشة البحث: قائمة واحدة تجمع المستخدمين (بالاسم أو اليوزر) والجروب (بالرقم التسلسلي)
 class NewChatScreen extends StatefulWidget {
   const NewChatScreen({super.key});
 
@@ -40,9 +40,17 @@ class _NewChatScreenState extends State<NewChatScreen> {
     );
   }
 
-  Widget _users(AsyncSnapshot<DatabaseEvent> snap) {
-    if (snap.hasError) return Center(child: Text('خطأ: ${snap.error}'));
-    if (!snap.hasData) return const Center(child: CircularProgressIndicator());
+  // المستخدمون المطابقون للبحث (بدون تبويب منفصل)
+  List<Widget> _userTiles(AsyncSnapshot<DatabaseEvent> snap) {
+    if (snap.hasError) return [Center(child: Text('خطأ: ${snap.error}'))];
+    if (!snap.hasData) {
+      return const [
+        Padding(
+          padding: EdgeInsets.all(16),
+          child: Center(child: CircularProgressIndicator()),
+        ),
+      ];
+    }
 
     final raw = snap.data!.snapshot.value;
     final users = raw is Map
@@ -57,13 +65,9 @@ class _NewChatScreenState extends State<NewChatScreen> {
         : <UserInfo>[];
     users.sort((a, b) => a.name.compareTo(b.name));
 
-    if (users.isEmpty) return _empty('لا يوجد مستخدمون آخرون بعد');
-
-    return ListView.builder(
-      itemCount: users.length,
-      itemBuilder: (context, i) {
-        final u = users[i];
-        return UserLive(
+    return [
+      for (final u in users)
+        UserLive(
           uid: u.uid,
           builder: (context, live) => ListTile(
             leading: UserAvatar(user: live),
@@ -78,25 +82,12 @@ class _NewChatScreenState extends State<NewChatScreen> {
             ),
             onTap: () => openUserProfile(context, u.uid),
           ),
-        );
-      },
-    );
+        ),
+    ];
   }
 
-  Widget _groups() {
-    // الجروبات تظهر فقط برقمها الكامل، وليس بالاسم
-    final code = normalizeDigits(_query);
-    if (!RegExp(r'^[0-9]{12}$').hasMatch(code)) {
-      return const Center(
-        child: Padding(
-          padding: EdgeInsets.all(24),
-          child: Text(
-            'اكتب رقم الجروب كاملاً (12 رقماً)',
-            textAlign: TextAlign.center,
-          ),
-        ),
-      );
-    }
+  // الجروب يظهر عند كتابة رقمه التسلسلي الكامل (12 رقماً)
+  Widget _groupSection(String code) {
     if (code != _searchedCode) {
       _searchedCode = code;
       _codeSearch = findGroupByCode(code);
@@ -105,18 +96,55 @@ class _NewChatScreenState extends State<NewChatScreen> {
       future: _codeSearch,
       builder: (context, snap) {
         if (snap.connectionState != ConnectionState.done) {
-          return const Center(child: CircularProgressIndicator());
+          return const Padding(
+            padding: EdgeInsets.all(16),
+            child: Center(child: CircularProgressIndicator()),
+          );
         }
         if (snap.hasError) {
-          return Center(child: Text('تعذر البحث: ${snap.error}'));
+          return Padding(
+            padding: const EdgeInsets.all(16),
+            child: Text('تعذر البحث: ${snap.error}'),
+          );
         }
         final gid = snap.data;
-        if (gid == null) return _empty('لا توجد جروبات');
-        return ListView(
-          children: [GroupLiveTile(key: ValueKey(gid), gid: gid)],
-        );
+        if (gid == null) {
+          return const Padding(
+            padding: EdgeInsets.all(16),
+            child: Text('لا يوجد جروب بهذا الرقم'),
+          );
+        }
+        return GroupLiveTile(key: ValueKey(gid), gid: gid);
       },
     );
+  }
+
+  Widget _header(String text) => Padding(
+        padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
+        child: Text(
+          text,
+          style: const TextStyle(fontSize: 12, color: Colors.white60),
+        ),
+      );
+
+  // قائمة واحدة: الجروب (إن طابق الرقم) ثم المستخدمون
+  Widget _results(AsyncSnapshot<DatabaseEvent> usersSnap) {
+    final code = normalizeDigits(_query);
+    final isCode = RegExp(r'^[0-9]{12}$').hasMatch(code);
+    final users = _userTiles(usersSnap);
+
+    final children = <Widget>[
+      if (isCode) ...[_header('الجروب'), _groupSection(code)],
+      if (users.isNotEmpty) ...[
+        if (isCode) _header('المستخدمون'),
+        ...users,
+      ],
+    ];
+
+    if (children.isEmpty) {
+      return _empty('ابحث باسم المستخدم أو الرقم التسلسلي للجروب');
+    }
+    return ListView(children: children);
   }
 
   @override
@@ -124,62 +152,42 @@ class _NewChatScreenState extends State<NewChatScreen> {
     // عكس الاتجاه (يمين ↔ يسار)
     return Directionality(
       textDirection: TextDirection.rtl,
-      child: DefaultTabController(
-        length: 2,
-        child: Scaffold(
-          appBar: AppBar(
-            title: const Text('بحث'),
-            bottom: PreferredSize(
-              preferredSize: const Size.fromHeight(112),
-              child: Column(
-                children: [
-                  Padding(
-                    padding: const EdgeInsets.fromLTRB(12, 0, 12, 8),
-                    child: TextField(
-                      controller: _searchController,
-                      onChanged: (v) =>
-                          setState(() => _query = v.trim().toLowerCase()),
-                      decoration: InputDecoration(
-                        hintText: 'اسم، @يوزر، أو رقم جروب...',
-                        prefixIcon: const Icon(Icons.search),
-                        filled: true,
-                        border: OutlineInputBorder(
-                          borderRadius: BorderRadius.circular(12),
-                          borderSide: BorderSide.none,
+      child: Scaffold(
+        appBar: AppBar(
+          title: const Text('بحث'),
+          bottom: PreferredSize(
+            preferredSize: const Size.fromHeight(64),
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(12, 0, 12, 10),
+              child: TextField(
+                controller: _searchController,
+                onChanged: (v) =>
+                    setState(() => _query = v.trim().toLowerCase()),
+                decoration: InputDecoration(
+                  hintText: 'اسم، @يوزر، أو الرقم التسلسلي للجروب...',
+                  prefixIcon: const Icon(Icons.search),
+                  filled: true,
+                  border: OutlineInputBorder(
+                    borderRadius: BorderRadius.circular(12),
+                    borderSide: BorderSide.none,
+                  ),
+                  suffixIcon: _query.isEmpty
+                      ? null
+                      : IconButton(
+                          icon: const Icon(Icons.clear),
+                          onPressed: () {
+                            _searchController.clear();
+                            setState(() => _query = '');
+                          },
                         ),
-                        suffixIcon: _query.isEmpty
-                            ? null
-                            : IconButton(
-                                icon: const Icon(Icons.clear),
-                                onPressed: () {
-                                  _searchController.clear();
-                                  setState(() => _query = '');
-                                },
-                              ),
-                      ),
-                    ),
-                  ),
-                  const TabBar(
-                    labelColor: Colors.white,
-                    unselectedLabelColor: Colors.white70,
-                    indicatorColor: Colors.white,
-                    tabs: [
-                      Tab(text: 'المستخدمون'),
-                      Tab(text: 'الجروبات'),
-                    ],
-                  ),
-                ],
+                ),
               ),
             ),
           ),
-          body: StreamBuilder<DatabaseEvent>(
-            stream: _usersStream,
-            builder: (context, usersSnap) {
-              return TabBarView(
-                children: [_users(usersSnap), _groups()],
-              );
-            },
-          ),
+        ),
+        body: StreamBuilder<DatabaseEvent>(
+          stream: _usersStream,
+          builder: (context, usersSnap) => _results(usersSnap),
         ),
       ),
     );

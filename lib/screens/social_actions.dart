@@ -87,6 +87,14 @@ Future<void> deleteMyChat(String other) async {
 }
 
 Future<void> confirmAndDeleteChat(BuildContext context, String other) async {
+  final messenger = ScaffoldMessenger.of(context);
+  if (await confirmDeleteChat(context)) {
+    await deleteChatReportingError(messenger, other);
+  }
+}
+
+/// نافذة تأكيد حذف المحادثة
+Future<bool> confirmDeleteChat(BuildContext context) async {
   final ok = await showDialog<bool>(
     context: context,
     builder: (ctx) => AlertDialog(
@@ -106,20 +114,25 @@ Future<void> confirmAndDeleteChat(BuildContext context, String other) async {
       ],
     ),
   );
-  if (ok != true) return;
+  if (ok != true) return false;
+  return true;
+}
+
+/// يحذف المحادثة ويعرض رسالة إن تعذر الحذف
+Future<void> deleteChatReportingError(
+    ScaffoldMessengerState messenger, String other) async {
   try {
     await deleteMyChat(other);
   } catch (e) {
-    if (context.mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('تعذر حذف المحادثة: $e')),
-      );
-    }
+    messenger.showSnackBar(
+      SnackBar(content: Text('تعذر حذف المحادثة: $e')),
+    );
   }
 }
 
 /// إعادة توجيه نص رسالة إلى دردشة خاصة أو جروب أنا عضو فيه
-Future<void> forwardMessage(BuildContext context, String text) async {
+Future<void> forwardMessage(BuildContext context, String text,
+    {String title = 'إعادة التوجيه إلى'}) async {
   final db = FirebaseDatabase.instance;
   final me = currentUid();
   final targets = <({String id, String name, bool isGroup})>[];
@@ -162,7 +175,7 @@ Future<void> forwardMessage(BuildContext context, String text) async {
   final chosen = await showDialog<({String id, String name, bool isGroup})>(
     context: context,
     builder: (ctx) => SimpleDialog(
-      title: const Text('إعادة التوجيه إلى'),
+      title: Text(title),
       children: [
         for (final t in targets)
           SimpleDialogOption(

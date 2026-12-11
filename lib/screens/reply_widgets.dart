@@ -1,6 +1,9 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import 'stickers.dart';
+import 'text_format.dart';
+
 /// يسحب الرسالة أفقياً إلى الداخل للرد عليها:
 /// رسائلي (يمين) تُسحب لليسار، ورسائل الآخرين (يسار) تُسحب لليمين.
 class SwipeToReply extends StatefulWidget {
@@ -98,17 +101,27 @@ class ReplyQuote extends StatelessWidget {
   /// اسم مرسل الرسالة الأصلية (اختياري)
   final String Function(String sender)? nameOf;
 
-  const ReplyQuote({super.key, required this.target, this.nameOf});
+  /// عند الضغط على الاقتباس: الانتقال إلى الرسالة الأصلية
+  final VoidCallback? onTap;
+
+  const ReplyQuote({super.key, required this.target, this.nameOf, this.onTap});
 
   @override
   Widget build(BuildContext context) {
     final t = target;
-    final text = t == null ? 'رسالة محذوفة أو منتهية' : '${t['text'] ?? ''}';
+    // الاقتباس بلا رموز تنسيق، والرسالة المخفية لا يظهر محتواها فيه
+    final raw = '${t?['text'] ?? ''}';
+    final text = t == null
+        ? 'رسالة محذوفة أو منتهية'
+        : (hasSpoiler(raw) ? 'رسالة مخفية' : messagePreviewText(raw));
     const accent = Color(0xFF3F7FD0);
     final name =
         (t != null && nameOf != null) ? nameOf!('${t['sender'] ?? ''}') : null;
 
-    return Container(
+    return GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onTap: t == null ? null : onTap,
+      child: Container(
       margin: const EdgeInsets.only(bottom: 6),
       padding: const EdgeInsets.fromLTRB(8, 4, 8, 4),
       decoration: BoxDecoration(
@@ -135,6 +148,7 @@ class ReplyQuote extends StatelessWidget {
             style: const TextStyle(fontSize: 12),
           ),
         ],
+      ),
       ),
     );
   }

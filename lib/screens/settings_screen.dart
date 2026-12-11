@@ -4,12 +4,18 @@ import 'package:flutter/material.dart';
 import 'motion.dart';
 import 'package:flutter/services.dart';
 import 'app_settings.dart';
+import 'chat_sounds.dart';
 import 'follows.dart';
 import 'presence.dart';
+import 'profile_visitors.dart';
 import 'saved_messages.dart';
 import 'social_actions.dart';
+import 'group_invites.dart';
+import 'last_seen_exceptions_screen.dart';
 import 'chat_text_size_screen.dart';
 import 'bubble_settings_screen.dart';
+import 'user_status.dart';
+import 'name_color_screen.dart';
 import 'account_banners.dart';
 import 'frames_screen.dart';
 
@@ -321,6 +327,7 @@ class SettingsScreen extends StatelessWidget {
   Widget build(BuildContext context) {
     final email = FirebaseAuth.instance.currentUser?.email;
 
+    ChatSounds.load(); // قراءة إعداد الأصوات المحفوظ
     return _Page(
       title: 'الإعدادات',
       children: [
@@ -335,6 +342,13 @@ class SettingsScreen extends StatelessWidget {
               title: 'فقاعات دردشة',
               subtitle: 'اختر مظهر فقاعات محادثاتك',
               onTap: () => _open(context, const BubbleSettingsScreen()),
+            ),
+            _NavRow(
+              icon: Icons.format_color_text_rounded,
+              color: const Color(0xFFFFB300),
+              title: 'لون الاسم',
+              subtitle: 'لون اسمك يظهر للآخرين (باقة بريميوم)',
+              onTap: () => _open(context, const NameColorScreen()),
             ),
             _NavRow(
               icon: Icons.crop_square_rounded,
@@ -381,6 +395,19 @@ class SettingsScreen extends StatelessWidget {
         _Section(
           title: 'المظهر',
           children: [
+            if (AppSettings.chatPmEnabled)
+              ValueListenableBuilder<String>(
+              valueListenable: AppSettings.chatMode,
+              builder: (_, mode, __) => _SwitchRow(
+                icon: Icons.forum_rounded,
+                color: _kPurple,
+                title: 'CHAT PM',
+                subtitle: 'الوضع الحالي: ${mode == 'chat_pm' ? 'CHAT PM' : 'CHAT'}',
+                value: mode == 'chat_pm',
+                onChanged: (on) =>
+                    AppSettings.set('chat_mode', on ? 'chat_pm' : 'chat'),
+              ),
+            ),
             _NavRow(
               icon: Icons.text_fields_rounded,
               color: _kBlue,
@@ -391,8 +418,31 @@ class SettingsScreen extends StatelessWidget {
           ],
         ),
         _Section(
+          title: 'الأصوات',
+          children: [
+            ValueListenableBuilder<bool>(
+              valueListenable: ChatSounds.enabled,
+              builder: (_, on, __) => _SwitchRow(
+                icon: on ? Icons.volume_up_rounded : Icons.volume_off_rounded,
+                color: _kBlue,
+                title: 'أصوات المحادثات',
+                subtitle: 'صوت خفيف عند إرسال الرسائل واستلامها',
+                value: on,
+                onChanged: ChatSounds.setEnabled,
+              ),
+            ),
+          ],
+        ),
+        _Section(
           title: 'الإشعارات والخصوصية',
           children: [
+            _NavRow(
+              icon: Icons.visibility_rounded,
+              color: _kBlue,
+              title: 'خصوصية زيارات الملف',
+              subtitle: 'تشغيل سجل الزيارات أو إيقافه',
+              onTap: () => _open(context, const ProfileVisitorsScreen()),
+            ),
             const _NavRow(
               icon: Icons.notifications_rounded,
               color: _kOrange,
@@ -405,6 +455,13 @@ class SettingsScreen extends StatelessWidget {
               title: 'الخصوصية',
               subtitle: 'حالة الاتصال وقوائم المتابعة',
               onTap: () => _open(context, const PrivacyScreen()),
+            ),
+            _NavRow(
+              icon: Icons.bedtime_rounded,
+              color: _kPurple,
+              title: 'حالة التواجد',
+              subtitle: 'مشغول أو بعيد مع رد تلقائي اختياري',
+              onTap: () => _open(context, const UserStatusScreen()),
             ),
             _NavRow(
               icon: Icons.block_rounded,
@@ -548,6 +605,12 @@ class PrivacyScreen extends StatefulWidget {
 class _PrivacyScreenState extends State<PrivacyScreen> {
   Future<void> _set(String key, bool v) async {
     await AppSettings.set(key, v);
+    // إخفاء آخر ظهور يُطبَّق على الخادم أيضاً، لأن القواعد هي التي تمنع القراءة
+    if (key == 'hide_last_seen') {
+      await FirebaseDatabase.instance
+          .ref('last_seen_privacy/${currentUid()}')
+          .set(v ? 'nobody' : 'everyone');
+    }
     // نعيد تطبيق الخصوصية فوراً على حالة الاتصال
     await Presence.reapply();
     if (mounted) setState(() {});
@@ -577,7 +640,24 @@ class _PrivacyScreenState extends State<PrivacyScreen> {
               value: AppSettings.flag('hide_last_seen'),
               onChanged: (v) => _set('hide_last_seen', v),
             ),
+            ListTile(
+              leading: const Icon(Icons.people_alt_rounded),
+              title: const Text('استثناءات آخر ظهور'),
+              subtitle: const Text('أشخاص محددون يرون آخر ظهورك رغم إخفائه'),
+              trailing: const Icon(Icons.chevron_left_rounded),
+              onTap: () => Navigator.push(
+                context,
+                MaterialPageRoute(
+                  builder: (_) => const LastSeenExceptionsScreen(),
+                ),
+              ),
+            ),
           ],
+        ),
+        // الجروبات: من يستطيع إضافتي إليها
+        const _Section(
+          title: 'الجروبات',
+          children: [AddPrivacyTile()],
         ),
         // خصوصية المتابعة: تُحفظ في قاعدة البيانات ليراها الآخرون
         StreamBuilder<DatabaseEvent>(
@@ -922,9 +1002,7 @@ class _AboutScreenState extends State<AboutScreen> {
           future: _info,
           builder: (context, snap) {
             final m = snap.data;
-            final version = m == null
-                ? '...'
-                : '${m['version']} (${m['build']})';
+            final version = m == null ? '...' : '${m['version']}';
             return _Hero(
               icon: Icons.chat_bubble_rounded,
               color: _kBlue,
@@ -1035,6 +1113,11 @@ class _DeleteAccountScreenState extends State<DeleteAccountScreen> {
         }
       }
       updates['user_chat_prefs/$uid'] = null;
+      // سجل الزيارات يُحذف منفصلاً حتى لا يمنع حذف الحساب إن لم تُنشر قواعده بعد
+      await db.ref('profile_visitors/$uid').remove().catchError((_) {});
+      await db.ref('visit_privacy/$uid').remove().catchError((_) {});
+      await db.ref('achievements/$uid').remove().catchError((_) {});
+      await db.ref('social_links/$uid').remove().catchError((_) {});
       await db.ref().update(updates);
 
       // 3) نحذف حساب المصادقة في النهاية

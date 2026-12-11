@@ -15,6 +15,74 @@
       },
       "oauth_client": [
         {
+          "client_id": "513442686564-2130hejeu9oeanmon58rjjk75v8o0i6b.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "com.aysopp",
+            "certificate_hash": "938fd2d864d9a255554e27c5299c3186df36d0ec"
+          }
+        },
+        {
+          "client_id": "513442686564-3t1ij5nmbndq99mkl2danq4crrvnkp1v.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "com.aysopp",
+            "certificate_hash": "0cedb25e6193b8cb3ccc0952b0c6a5abdc7018d9"
+          }
+        },
+        {
+          "client_id": "513442686564-91istbuurne5pet24vt9qam7ovv6ipjg.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "com.aysopp",
+            "certificate_hash": "5414f429c9c48c96d1352136ac2a6081e9364026"
+          }
+        },
+        {
+          "client_id": "513442686564-pm81g8ilobbm2co7uct5g5d6an25gksh.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "com.aysopp",
+            "certificate_hash": "9c7d2fd7880e7764e6ceff25be058887167ffcd9"
+          }
+        },
+        {
+          "client_id": "513442686564-nvvjis24j9nmu6o30hcskb252e592g3o.apps.googleusercontent.com",
+          "client_type": 3
+        }
+      ],
+      "api_key": [
+        {
+          "current_key": "AIzaSyDP5Zvb1sfWqAiacVdtpaRBMSN-1-Onjzc"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": [
+            {
+              "client_id": "513442686564-nvvjis24j9nmu6o30hcskb252e592g3o.apps.googleusercontent.com",
+              "client_type": 3
+            },
+            {
+              "client_id": "513442686564-a2iumbmvkrojbhvv60tlnk9f7v7l697c.apps.googleusercontent.com",
+              "client_type": 2,
+              "ios_info": {
+                "bundle_id": "com.aysopp"
+              }
+            }
+          ]
+        }
+      }
+    },
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:513442686564:android:eaa382497b4b721efb2171",
+        "android_client_info": {
+          "package_name": "com.aysopp.admin"
+        }
+      },
+      "oauth_client": [
+        {
           "client_id": "513442686564-nvvjis24j9nmu6o30hcskb252e592g3o.apps.googleusercontent.com",
           "client_type": 3
         }

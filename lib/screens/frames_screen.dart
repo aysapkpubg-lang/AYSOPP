@@ -3,25 +3,23 @@ import 'package:firebase_database/firebase_database.dart';
 import 'package:flutter/material.dart';
 
 import 'engraved_avatar_frame.dart';
+import 'icy_avatar_frame.dart';
+import 'nature_avatar_frame.dart';
 import 'neon_orbit_avatar_frame.dart';
 import 'pharaonic_avatar_frame.dart';
 import 'platinum_avatar_frame.dart';
 
 /// إطارات صورة الحساب. المفتاح هو القيمة المحفوظة في user_avatar_frame/{uid}.
-/// minTier: أقل مستوى باقة مطلوب (1 برونز، 2 بريميوم، ...).
+/// كل إطار يُمنح من المشرف فقط: user_frame_grants/{uid}/{id} = true.
 class _FrameInfo {
   final String id;
   final String name;
-  final int minTier;
-  final String tierName;
   final Widget Function(Widget child, double size) build;
 
   const _FrameInfo({
     required this.id,
     required this.name,
     required this.build,
-    this.minTier = 1,
-    this.tierName = 'برونز',
   });
 }
 
@@ -29,16 +27,22 @@ final List<_FrameInfo> _frames = [
   _FrameInfo(
     id: 'pharaonic',
     name: 'إطار فرعوني',
-    minTier: 2,
-    tierName: 'بريميوم',
     build: (c, s) => PharaonicAvatarFrame(size: s, child: c),
   ),
   _FrameInfo(
     id: 'neon_orbit',
     name: 'إطار النيون المداري',
-    minTier: 2,
-    tierName: 'بريميوم',
     build: (c, s) => NeonOrbitAvatarFrame(size: s, child: c),
+  ),
+  _FrameInfo(
+    id: 'nature',
+    name: 'إطار الطبيعة',
+    build: (c, s) => NatureAvatarFrame(size: s, child: c),
+  ),
+  _FrameInfo(
+    id: 'icy',
+    name: 'إطار الصقيع',
+    build: (c, s) => IcyAvatarFrame(size: s, child: c),
   ),
   _FrameInfo(
     id: 'platinum',
@@ -63,7 +67,7 @@ class FramesScreen extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final uid = FirebaseAuth.instance.currentUser!.uid;
-    final tierRef = FirebaseDatabase.instance.ref('users/$uid/tier');
+    final grantsRef = FirebaseDatabase.instance.ref('user_frame_grants/$uid');
     final frameRef = FirebaseDatabase.instance.ref('user_avatar_frame/$uid');
 
     return Directionality(
@@ -71,28 +75,16 @@ class FramesScreen extends StatelessWidget {
       child: Scaffold(
         appBar: AppBar(title: const Text('إطارات الصورة')),
         body: StreamBuilder<DatabaseEvent>(
-          stream: tierRef.onValue,
-          builder: (context, tSnap) {
-            final tierValue = tSnap.data?.snapshot.value;
-            final tier = tierValue is num ? tierValue.toInt() : 0;
+          stream: grantsRef.onValue,
+          builder: (context, gSnap) {
+            // الإطارات الممنوحة من المشرف لهذا الحساب
+            final g = gSnap.data?.snapshot.value;
+            bool granted(String id) => g is Map && g[id] == true;
 
             return StreamBuilder<DatabaseEvent>(
               stream: frameRef.onValue,
               builder: (context, fSnap) {
                 final active = fSnap.data?.snapshot.value as String?;
-
-                if (tier < 1) {
-                  return const Center(
-                    child: Padding(
-                      padding: EdgeInsets.all(32),
-                      child: Text(
-                        'إطارات الصورة متاحة لأصحاب الباقات فقط',
-                        textAlign: TextAlign.center,
-                        style: TextStyle(color: Colors.grey),
-                      ),
-                    ),
-                  );
-                }
 
                 return ListView(
                   padding: const EdgeInsets.all(16),
@@ -100,7 +92,7 @@ class FramesScreen extends StatelessWidget {
                     const Padding(
                       padding: EdgeInsets.only(bottom: 12),
                       child: Text(
-                        'اختر إطار صورة حسابك. يمكن تفعيل إطار واحد فقط.',
+                        'اختر إطار صورة حسابك. يمكن تفعيل إطار واحد فقط. الإطارات يمنحها المشرف.',
                         style: TextStyle(color: Colors.grey),
                       ),
                     ),
@@ -108,16 +100,14 @@ class FramesScreen extends StatelessWidget {
                       _FrameCard(
                         name: f.name,
                         isActive: active == f.id,
-                        locked: tier < f.minTier,
-                        lockedLabel: 'تتطلب باقة ${f.tierName} أو أعلى',
+                        locked: !granted(f.id),
+                        lockedLabel: 'يمنحه المشرف',
                         preview: f.build(_placeholderAvatar(), 72),
                         onTap: () {
-                          if (tier < f.minTier) {
+                          if (!granted(f.id)) {
                             ScaffoldMessenger.of(context).showSnackBar(
-                              SnackBar(
-                                content: Text(
-                                  'هذا الإطار يتطلب باقة ${f.tierName} أو أعلى',
-                                ),
+                              const SnackBar(
+                                content: Text('هذا الإطار يمنحه المشرف فقط'),
                               ),
                             );
                             return;

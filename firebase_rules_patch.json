@@ -1,0 +1,65 @@
+{
+  "_comment": "حزمة التعديل: استبدل عقدة \"chats\" كاملة بالمحتوى هنا، وأضف عقدة \"msg_requests\" الجديدة داخل rules. لا تحذف أي عقدة أخرى.",
+  "msg_requests": {
+    ".indexOn": ["recipient"],
+    ".read": "auth != null && query.orderByChild == 'recipient' && query.equalTo == auth.uid",
+    "$chatId": {
+      ".read": "auth != null && (auth.uid == data.child('sender').val() || auth.uid == data.child('recipient').val())",
+      ".write": "auth != null && ((!data.exists() && newData.child('sender').val() == auth.uid && newData.child('recipient').isString() && newData.child('recipient').val() != auth.uid && $chatId.contains(auth.uid) && $chatId.contains(newData.child('recipient').val()) && newData.child('chatId').val() == $chatId && newData.child('status').val() == 'pending' && newData.child('sent').val() == 1 && newData.child('time').val() == now && !root.child('following').child(newData.child('recipient').val()).child(auth.uid).exists()) || (data.exists() && data.child('sender').val() == auth.uid && data.child('status').val() == 'pending' && data.child('sent').val() < 1 && newData.child('status').val() == 'pending' && newData.child('sent').val() == data.child('sent').val() + 1) || (data.exists() && data.child('recipient').val() == auth.uid && data.child('status').val() == 'pending' && (newData.child('status').val() == 'accepted' || newData.child('status').val() == 'rejected') && newData.child('sent').val() == data.child('sent').val()))",
+      "status": {
+        ".validate": "newData.isString() && (newData.val() == 'pending' || newData.val() == 'accepted' || newData.val() == 'rejected')"
+      },
+      "sent": {
+        ".validate": "newData.isNumber() && newData.val() >= 0 && newData.val() <= 1"
+      },
+      "$other": {
+        ".validate": false
+      }
+    }
+  },
+  "chats": {
+    "$chatId": {
+      "messages": {
+        ".read": "auth != null && $chatId.contains(auth.uid) && (!root.child('msg_requests').child($chatId).exists() || root.child('msg_requests').child($chatId).child('status').val() == 'accepted' || root.child('msg_requests').child($chatId).child('sender').val() == auth.uid)",
+        ".indexOn": ["time"],
+        "$msgId": {
+          ".write": "auth != null && $chatId.contains(auth.uid) && ((!data.exists() && newData.child('sender').val() == auth.uid && root.child('bans').child(auth.uid).child('dm').val() != true && !(root.child('chat_blocks').child($chatId).hasChildren() && !root.child('chat_blocks').child($chatId).child(auth.uid).exists()) && !(root.child('msg_requests').child($chatId).child('status').val() == 'rejected' && root.child('msg_requests').child($chatId).child('sender').val() == auth.uid)) || (!newData.exists() && (data.child('sender').val() == auth.uid || data.child('time').val() <= now - 255600000)) || (data.exists() && newData.exists() && data.child('sender').val() == auth.uid && newData.child('sender').val() == auth.uid && newData.child('time').val() == data.child('time').val()))",
+          ".validate": "newData.hasChildren(['sender','time']) && (newData.hasChild('text') || newData.hasChild('c'))",
+          "replyTo": {
+            ".validate": "newData.isString() && newData.val().length <= 64"
+          },
+          "text": {
+            ".validate": "newData.isString() && newData.val().length > 0 && newData.val().length <= 2000"
+          },
+          "c": {
+            ".validate": "newData.isString() && newData.val().length > 0 && newData.val().length <= 16000"
+          },
+          "n": {
+            ".validate": "newData.isString() && newData.val().length <= 64"
+          },
+          "m": {
+            ".validate": "newData.isString() && newData.val().length <= 64"
+          },
+          "sk": {
+            ".validate": "newData.isString() && newData.val().length == 44"
+          },
+          "rk": {
+            ".validate": "newData.isString() && newData.val().length == 44"
+          },
+          "delivered": {
+            ".write": "auth != null && $chatId.contains(auth.uid) && newData.val() == true && data.parent().child('sender').val() != auth.uid"
+          },
+          "seen": {
+            ".write": "auth != null && $chatId.contains(auth.uid) && newData.val() == true && data.parent().child('sender').val() != auth.uid"
+          }
+        }
+      },
+      "typing": {
+        ".read": "auth != null && $chatId.contains(auth.uid)",
+        "$uid": {
+          ".write": "auth != null && $uid == auth.uid && $chatId.contains(auth.uid)"
+        }
+      }
+    }
+  }
+}

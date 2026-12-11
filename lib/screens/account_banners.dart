@@ -4,19 +4,35 @@ import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_database/firebase_database.dart';
 import 'package:flutter/material.dart';
 
+import 'snow_village_banner.dart';
+
 /// بانر الحساب: الصورة العريضة أعلى صفحتك الشخصية. يراه كل من يفتح ملفك.
 /// المفتاح هو القيمة المحفوظة في user_banner/{uid}.
 /// لإضافة بانر جديد: أضف معرّفه في قواعد Firebase، ثم هنا وفي [AccountBannerPainter].
 class _BannerInfo {
   final String id;
   final String name;
+  // أقل مستوى باقة مطلوب، واسمها للرسالة عند القفل
+  final int minTier;
+  final String tierName;
 
-  const _BannerInfo({required this.id, required this.name});
+  const _BannerInfo({
+    required this.id,
+    required this.name,
+    this.minTier = 1,
+    this.tierName = 'برونز',
+  });
 }
 
 const List<_BannerInfo> _banners = [
   _BannerInfo(id: 'night_stars', name: 'ليل النجوم'),
   _BannerInfo(id: 'aurora', name: 'شفق قطبي'),
+  _BannerInfo(
+    id: 'snow_village',
+    name: 'قرية ثلجية',
+    minTier: 3,
+    tierName: 'بريميوم بلس',
+  ),
 ];
 
 /// يرسم البانر بحسب معرّفه. المعرّف غير المعروف يُرسم بتدرج كحلي هادئ.
@@ -140,6 +156,9 @@ class UserBannerLayer extends StatelessWidget {
   Widget build(BuildContext context) {
     final bannerId = id;
     if (bannerId == null) return fallback;
+    if (bannerId == 'snow_village') {
+      return const SizedBox.expand(child: SnowVillageBanner());
+    }
     return RepaintBoundary(
       child: SizedBox.expand(
         child: CustomPaint(painter: AccountBannerPainter(bannerId)),
@@ -153,7 +172,9 @@ Widget _preview(String id, double width, double height) => ClipRRect(
       child: SizedBox(
         width: width,
         height: height,
-        child: CustomPaint(painter: AccountBannerPainter(id)),
+        child: id == 'snow_village'
+            ? const SnowVillageBanner()
+            : CustomPaint(painter: AccountBannerPainter(id)),
       ),
     );
 
@@ -209,16 +230,29 @@ class AccountBannersScreen extends StatelessWidget {
                       _BannerCard(
                         name: b.name,
                         isActive: active == b.id,
+                        locked: tier < b.minTier,
                         preview: LayoutBuilder(
                           builder: (context, c) =>
                               _preview(b.id, c.maxWidth, 96),
                         ),
-                        onTap: () => _previewBanner(
-                          context,
-                          b,
-                          isActive: active == b.id,
-                          bannerRef: bannerRef,
-                        ),
+                        onTap: () {
+                          if (tier < b.minTier) {
+                            ScaffoldMessenger.of(context).showSnackBar(
+                              SnackBar(
+                                content: Text(
+                                  'هذا البانر يتطلب باقة ${b.tierName} أو أعلى',
+                                ),
+                              ),
+                            );
+                            return;
+                          }
+                          _previewBanner(
+                            context,
+                            b,
+                            isActive: active == b.id,
+                            bannerRef: bannerRef,
+                          );
+                        },
                       ),
                   ],
                 );
@@ -305,6 +339,7 @@ Future<void> _previewBanner(
 class _BannerCard extends StatelessWidget {
   final String name;
   final bool isActive;
+  final bool locked;
   final Widget preview;
   final VoidCallback onTap;
 
@@ -313,6 +348,7 @@ class _BannerCard extends StatelessWidget {
     required this.isActive,
     required this.preview,
     required this.onTap,
+    this.locked = false,
   });
 
   @override
@@ -332,7 +368,7 @@ class _BannerCard extends StatelessWidget {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              preview,
+              Opacity(opacity: locked ? 0.55 : 1, child: preview),
               const SizedBox(height: 12),
               Row(
                 children: [
@@ -346,10 +382,12 @@ class _BannerCard extends StatelessWidget {
                     ),
                   ),
                   Icon(
-                    isActive
-                        ? Icons.check_circle_rounded
-                        : Icons.circle_outlined,
-                    color: isActive ? primary : Colors.grey,
+                    locked
+                        ? Icons.lock_rounded
+                        : (isActive
+                            ? Icons.check_circle_rounded
+                            : Icons.circle_outlined),
+                    color: isActive && !locked ? primary : Colors.grey,
                   ),
                 ],
               ),

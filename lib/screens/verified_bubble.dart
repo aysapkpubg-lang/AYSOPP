@@ -2,14 +2,20 @@ import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 import 'bubble_styles.dart';
+import 'icy_bubble_frame.dart';
+import 'premium_send_effect.dart';
 
 /// فقاعة الرسائل: حسب المظهر المختار للمرسل، وإن لم يختر فالعادية أو الموثق.
-/// verified و styleId تُحسبان من الشاشة، فلا تُفتح اتصالات لكل رسالة.
+/// verified و styleId و senderTier تُحسبان من الشاشة، فلا تُفتح اتصالات لكل رسالة.
 class ChatBubbleFrame extends StatelessWidget {
   final bool verified;
   final bool isMe;
   // معرّف المظهر المختار لمرسل الرسالة (null = لم يختر)
   final String? styleId;
+  // لم يعد مستخدماً (نظام الباقات أُلغي). أُبقي ليبقى الاستدعاء القديم صالحاً
+  final int senderTier;
+  // الرسالة وصلت للتو (لا يُشغَّل التأثير على الرسائل القديمة)
+  final bool fresh;
   final Widget child;
 
   const ChatBubbleFrame({
@@ -18,10 +24,30 @@ class ChatBubbleFrame extends StatelessWidget {
     required this.isMe,
     required this.child,
     this.styleId,
+    this.senderTier = 0,
+    this.fresh = false,
   });
 
   @override
   Widget build(BuildContext context) {
+    // الفقاعة الثلجية لها تأثيرها الخاص، والفقاعة المصرية تأخذ التأثير الذهبي.
+    // لا يستطيع اختيار هاتين الفقاعتين إلا من منحه المشرف إياهما،
+    // فظهور التأثير مرتبط بالمظهر المختار فقط.
+    if (styleId == 'icy') {
+      return IcySendEffect(
+        active: true,
+        fresh: fresh,
+        child: _frame(context),
+      );
+    }
+    return PremiumSendEffect(
+      active: styleId == 'egyptian',
+      fresh: fresh,
+      child: _frame(context),
+    );
+  }
+
+  Widget _frame(BuildContext context) {
     // المظهر المزخرف المختار له الأولوية
     final chosen = bubbleForStyle(styleId, child);
     if (chosen != null) return chosen;
@@ -31,11 +57,27 @@ class ChatBubbleFrame extends StatelessWidget {
     }
     return Container(
       margin: const EdgeInsets.only(top: 4),
-      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
       decoration: BoxDecoration(
-        // فقاعات فاتحة بنص أسود لتبقى واضحة فوق الخلفية الداكنة
-        color: isMe ? const Color(0xFFCFE0F5) : const Color(0xFFEAF0F7),
-        borderRadius: BorderRadius.circular(16),
+        // تدرج فاتح بنص داكن ليبقى واضحاً فوق الخلفية الداكنة
+        gradient: LinearGradient(
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+          colors: isMe
+              ? const [Color(0xFFDCEBFF), Color(0xFFC9DBFF)]
+              : const [Color(0xFFFFFFFF), Color(0xFFEDF2F9)],
+        ),
+        // زاوية صغيرة من جهة المرسل: رسائلي على اليسار
+        borderRadius: BorderRadius.only(
+          topLeft: const Radius.circular(20),
+          topRight: const Radius.circular(20),
+          bottomLeft: Radius.circular(isMe ? 5 : 20),
+          bottomRight: Radius.circular(isMe ? 20 : 5),
+        ),
+        boxShadow: const [
+          BoxShadow(
+              color: Color(0x33000000), blurRadius: 8, offset: Offset(0, 2)),
+        ],
       ),
       child: DefaultTextStyle.merge(
         style: const TextStyle(color: Color(0xFF111111)),

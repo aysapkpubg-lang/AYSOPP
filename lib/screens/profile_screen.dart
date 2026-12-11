@@ -1,11 +1,15 @@
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
+import 'account_manager.dart';
 import 'motion.dart';
+import 'achievements.dart';
+import 'social_links.dart';
+import 'bio_card.dart';
 import 'edit_profile_screen.dart';
-import 'packages_screen.dart';
 import 'settings_screen.dart';
 import 'presence.dart';
 import 'profile_widgets.dart';
+import 'profile_visitors.dart';
 import 'reports.dart';
 import 'user_widgets.dart';
 
@@ -78,6 +82,8 @@ class _ProfileScreenState extends State<ProfileScreen> {
     );
     if (ok != true) return;
     await Presence.stop();
+    // ينسى الجهاز هذا الحساب (الحسابات الأخرى المحفوظة تبقى كما هي)
+    await AccountManager.forgetCurrentOnLogout();
     await FirebaseAuth.instance.signOut();
   }
 
@@ -166,13 +172,6 @@ class _ProfileScreenState extends State<ProfileScreen> {
             shadows: [Shadow(color: Colors.black54, blurRadius: 8)],
           ),
         ),
-        actions: [
-          IconButton(
-            tooltip: 'الباقات',
-            onPressed: () => _open(const PackagesScreen()),
-            icon: const Text('👑', style: TextStyle(fontSize: 22)),
-          ),
-        ],
       ),
       body: Directionality(
         textDirection: TextDirection.rtl,
@@ -212,6 +211,9 @@ class _ProfileScreenState extends State<ProfileScreen> {
                     label: const Text('تعديل الملف الشخصي'),
                   ),
                 ),
+                BioCard(uid: _uid, editable: true),
+                SocialLinksCard(uid: _uid, editable: true),
+                AchievementsCard(uid: _uid),
                 const SizedBox(height: 16),
                 if (!_emailVerified &&
                     FirebaseAuth.instance.currentUser?.email != null) ...[
@@ -222,10 +224,22 @@ class _ProfileScreenState extends State<ProfileScreen> {
                   Column(
                     children: [
                       _tile(
+                        Icons.visibility_rounded,
+                        const Color(0xFF4D9BE6),
+                        'زوار ملفي الشخصي',
+                        () => _open(const ProfileVisitorsScreen()),
+                      ),
+                      _tile(
                         Icons.tune_rounded,
                         const Color(0xFF7C6CF2),
                         'الإعدادات',
                         () => _open(const SettingsScreen()),
+                      ),
+                      _tile(
+                        Icons.switch_account_rounded,
+                        const Color(0xFF2F7FD1),
+                        'تبديل الحساب',
+                        () => showAccountSwitcher(context),
                       ),
                       _tile(
                         Icons.rate_review_rounded,

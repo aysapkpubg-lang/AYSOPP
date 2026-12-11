@@ -4,6 +4,7 @@ import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_database/firebase_database.dart';
 import 'package:flutter/material.dart';
 import 'avatar_service.dart';
+import 'group_categories.dart';
 import 'drafts.dart';
 import 'unread.dart';
 import 'group_chat_screen.dart';
@@ -22,6 +23,12 @@ class GroupInfo {
   final String code;
   /// الجروب الخاص: الانضمام إليه بطلب يقبله المشرف
   final bool isPrivate;
+  /// رسالة الترحيب التي تظهر للعضو عند انضمامه (يكتبها المالك)
+  final String welcome;
+  /// قواعد الجروب (يكتبها المالك)
+  final String rules;
+  /// تصنيف الجروب (يُختار مرة واحدة عند الإنشاء)
+  final String category;
 
   const GroupInfo({
     required this.code,
@@ -32,6 +39,9 @@ class GroupInfo {
     required this.pinned,
     required this.verified,
     this.isPrivate = false,
+    this.welcome = '',
+    this.rules = '',
+    this.category = 'other',
   });
 
   factory GroupInfo.fromValue(String id, Object? value) {
@@ -45,6 +55,9 @@ class GroupInfo {
       ownerUid: '${m['ownerUid'] ?? ''}',
       code: '${m['code'] ?? ''}',
       isPrivate: m['isPrivate'] == true,
+      welcome: '${m['welcome'] ?? ''}'.trim(),
+      rules: '${m['rules'] ?? ''}'.trim(),
+      category: '${m['category'] ?? 'other'}',
     );
   }
 
@@ -317,7 +330,11 @@ Future<bool> showGroupEditor(BuildContext context,
     {GroupInfo? existing, bool allowPin = false}) async {
   final nameC = TextEditingController(text: existing?.name ?? '');
   final descC = TextEditingController(text: existing?.description ?? '');
+  final welcomeC = TextEditingController(text: existing?.welcome ?? '');
+  final rulesC = TextEditingController(text: existing?.rules ?? '');
   bool pinned = existing?.pinned ?? false;
+  // التصنيف: يُختار عند الإنشاء فقط
+  String category = existing?.category ?? kDefaultCategory;
   final messenger = ScaffoldMessenger.of(context);
 
   final ok = await showDialog<bool>(
@@ -345,6 +362,38 @@ Future<bool> showGroupEditor(BuildContext context,
                     labelText: 'وصف الجروب (اختياري)',
                   ),
                 ),
+                TextField(
+                  controller: welcomeC,
+                  maxLength: 300,
+                  minLines: 1,
+                  maxLines: 4,
+                  decoration: const InputDecoration(
+                    labelText: 'رسالة ترحيب للأعضاء الجدد (اختياري)',
+                  ),
+                ),
+                TextField(
+                  controller: rulesC,
+                  maxLength: 1000,
+                  minLines: 1,
+                  maxLines: 6,
+                  decoration: const InputDecoration(
+                    labelText: 'قواعد الجروب (اختياري)',
+                  ),
+                ),
+                const SizedBox(height: 8),
+                if (existing == null)
+                  CategoryPicker(
+                    selected: category,
+                    onChanged: (id) => setLocal(() => category = id),
+                  )
+                else
+                  Align(
+                    alignment: AlignmentDirectional.centerStart,
+                    child: Text(
+                      'التصنيف: ${categoryLabel(category)}',
+                      style: const TextStyle(fontSize: 13, color: Colors.white70),
+                    ),
+                  ),
                 const SizedBox(height: 8),
                 if (allowPin) SwitchListTile(
                   contentPadding: EdgeInsets.zero,
@@ -383,6 +432,8 @@ Future<bool> showGroupEditor(BuildContext context,
 
   final name = nameC.text.trim();
   final desc = descC.text.trim();
+  final welcome = welcomeC.text.trim();
+  final rules = rulesC.text.trim();
 
   try {
     final db = FirebaseDatabase.instance;
@@ -396,6 +447,9 @@ Future<bool> showGroupEditor(BuildContext context,
         'ownerUid': _myUid,
         'code': code,
         'createdAt': ServerValue.timestamp,
+        if (welcome.isNotEmpty) 'welcome': welcome,
+        if (rules.isNotEmpty) 'rules': rules,
+        'category': category,
       });
       // المالك يصبح عضواً ليستطيع الكتابة، ثم تُسجل الفهارس
       await db.ref().update({
@@ -410,6 +464,7 @@ Future<bool> showGroupEditor(BuildContext context,
           'name': name,
           'description': desc,
           'ownerUid': _myUid,
+          'category': category,
         },
         if (pinned) 'pinned_groups/${ref.key}': true,
       });
@@ -417,6 +472,8 @@ Future<bool> showGroupEditor(BuildContext context,
       await db.ref().update({
         'groups/${existing.id}/name': name,
         'groups/${existing.id}/description': desc,
+        'groups/${existing.id}/welcome': welcome.isEmpty ? null : welcome,
+        'groups/${existing.id}/rules': rules.isEmpty ? null : rules,
         if (allowPin) 'groups/${existing.id}/pinned': pinned,
         if (allowPin) 'pinned_groups/${existing.id}': pinned ? true : null,
         // الفهرس العام يحمل الاسم والوصف، ويُحدَّث فقط إن كان الجروب عاماً

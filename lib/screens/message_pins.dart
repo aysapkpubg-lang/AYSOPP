@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 
 import 'message_cleanup.dart';
 import 'stickers.dart';
+import 'text_format.dart';
 import 'group_polls.dart';
 
 /// أقصى عدد رسائل مثبتة في الدردشة أو الجروب الواحد
@@ -63,7 +64,7 @@ String pinPreview(Map<String, dynamic> p) {
   final t = '${p['text'] ?? ''}';
   return pollIdOf(t) != null
       ? '📊 استطلاع'
-      : stickerFileOf(t) != null ? '🖼 ملصق' : t;
+      : messagePreviewText(t);
 }
 
 /// شريط الرسالة المثبتة أعلى المحادثة. يعرض الأحدث، ويفتح القائمة الكاملة عند الضغط.

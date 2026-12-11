@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'media_message.dart';
 import 'mention_text.dart';
+import 'text_format.dart';
 
 /// الملصقات: كل صورة موضوعة في مجلد assets/ تصبح ملصقاً قابلاً للإرسال.
 /// الرسالة التي تحمل ملصقاً تُخزَّن كنص بصيغة [[sticker:اسم_الملف]]
@@ -71,10 +73,13 @@ Future<List<String>> loadStickerFiles() async {
 }
 
 /// محتوى الرسالة: ملصق صغير، أو نص عادي عبر MentionText
-Widget messageBody(String text, {TextDirection? textDirection}) {
+Widget messageBody(String text,
+    {TextDirection? textDirection, String? scope}) {
+  final media = mediaOf(text);
+  if (media != null) return MediaMessage(media: media);
   final file = stickerFileOf(text);
   if (file == null) {
-    return MentionText(text, textDirection: textDirection);
+    return MentionText(text, textDirection: textDirection, scope: scope);
   }
   return _StickerImage(file: file);
 }
@@ -116,7 +121,8 @@ class _StickerImage extends StatelessWidget {
 
 /// نص معاينة للرد أو القوائم: الملصق يظهر كـ«ملصق»
 String messagePreviewText(String text) =>
-    stickerFileOf(text) != null ? '🖼 ملصق' : text;
+    mediaPreview(text) ??
+    (stickerFileOf(text) != null ? '🖼 ملصق' : stripFormatting(text));
 
 /// يفتح لوحة الملصقات ويُرجع اسم الملف المختار
 Future<String?> pickSticker(BuildContext context) {
