@@ -1,20 +1,36 @@
 import 'dart:math';
 
 import 'package:firebase_auth/firebase_auth.dart';
-import 'package:firebase_database/firebase_database.dart';
 import 'package:flutter/material.dart';
-import 'username.dart';
+import 'package:flutter_bloc/flutter_bloc.dart';
+
+import '../blocs/complete_profile/complete_profile_cubit.dart';
+import '../blocs/complete_profile/complete_profile_state.dart';
+import 'system_gate.dart';
 
 // شاشة تظهر للمستخدم الجديد عبر Google أو الهاتف لاختيار الاسم واسم المستخدم
-class CompleteProfileScreen extends StatefulWidget {
+class CompleteProfileScreen extends StatelessWidget {
   final VoidCallback onDone;
   const CompleteProfileScreen({super.key, required this.onDone});
 
   @override
-  State<CompleteProfileScreen> createState() => _CompleteProfileScreenState();
+  Widget build(BuildContext context) {
+    return BlocProvider(
+      create: (_) => CompleteProfileCubit(),
+      child: _CompleteProfileView(onDone: onDone),
+    );
+  }
 }
 
-class _CompleteProfileScreenState extends State<CompleteProfileScreen> {
+class _CompleteProfileView extends StatefulWidget {
+  final VoidCallback onDone;
+  const _CompleteProfileView({required this.onDone});
+
+  @override
+  State<_CompleteProfileView> createState() => _CompleteProfileViewState();
+}
+
+class _CompleteProfileViewState extends State<_CompleteProfileView> {
   static const _bgTop = Color(0xFF071C33);
   static const _bgBottom = Color(0xFF0D3560);
   static const _accent = Color(0xFF2F7FD1);
@@ -22,7 +38,6 @@ class _CompleteProfileScreenState extends State<CompleteProfileScreen> {
 
   final _name = TextEditingController();
   final _username = TextEditingController();
-  bool _loading = false;
 
   @override
   void initState() {
@@ -47,8 +62,7 @@ class _CompleteProfileScreenState extends State<CompleteProfileScreen> {
     super.dispose();
   }
 
-  void _showError(String message) {
-    if (!mounted) return;
+  void _showMessage(String message) {
     ScaffoldMessenger.of(context)
       ..hideCurrentSnackBar()
       ..showSnackBar(SnackBar(
@@ -58,51 +72,10 @@ class _CompleteProfileScreenState extends State<CompleteProfileScreen> {
       ));
   }
 
-  Future<void> _save() async {
-    if (_loading) return;
-    final user = FirebaseAuth.instance.currentUser;
-    if (user == null) return;
-
-    final name = _name.text.trim();
-    if (name.isEmpty) {
-      _showError('أدخل الاسم');
-      return;
-    }
-    final usernameError = validateUsername(_username.text);
-    if (usernameError != null) {
-      _showError(usernameError);
-      return;
-    }
-
-    setState(() => _loading = true);
-    try {
-      // إذا كان الاسم مستخدماً نضيف 5 أرقام عشوائية ونحاول مجدداً
-      final base = _username.text.trim().toLowerCase();
-      var username = base;
-      var claimed = await claimUsername(user.uid, username);
-      final random = Random();
-      for (var i = 0; i < 5 && !claimed; i++) {
-        final digits = List.generate(5, (_) => random.nextInt(10)).join();
-        username = '$base$digits';
-        claimed = await claimUsername(user.uid, username);
-      }
-      if (!claimed) {
-        _showError('تعذر حجز اسم مستخدم، جرّب اسماً آخر');
-        return;
-      }
-      if (mounted) _username.text = username;
-      await FirebaseDatabase.instance.ref('users/${user.uid}').set({
-        'name': name,
-        'username': username,
-      });
-      widget.onDone();
-    } on FirebaseException catch (e) {
-      _showError('خطأ في قاعدة البيانات: ${e.message ?? e.code}');
-    } catch (e) {
-      _showError('حدث خطأ غير متوقع: $e');
-    } finally {
-      if (mounted) setState(() => _loading = false);
-    }
+  void _save() {
+    context
+        .read<CompleteProfileCubit>()
+        .save(name: _name.text, username: _username.text);
   }
 
   InputDecoration _decoration(String label, IconData icon, {String? helper}) {
@@ -128,6 +101,30 @@ class _CompleteProfileScreenState extends State<CompleteProfileScreen> {
 
   @override
   Widget build(BuildContext context) {
+    return MultiBlocListener(
+      listeners: [
+        BlocListener<CompleteProfileCubit, CompleteProfileState>(
+          listenWhen: (a, b) => a.notice != b.notice && b.notice != null,
+          listener: (_, state) => _showMessage(state.notice!.message),
+        ),
+        BlocListener<CompleteProfileCubit, CompleteProfileState>(
+          listenWhen: (a, b) =>
+              a.claimedUsername != b.claimedUsername &&
+              b.claimedUsername != null,
+          listener: (_, state) => _username.text = state.claimedUsername!,
+        ),
+        BlocListener<CompleteProfileCubit, CompleteProfileState>(
+          listenWhen: (a, b) => !a.done && b.done,
+          listener: (_, __) => widget.onDone(),
+        ),
+      ],
+      child: BlocBuilder<CompleteProfileCubit, CompleteProfileState>(
+        builder: (context, state) => _page(state.loading),
+      ),
+    );
+  }
+
+  Widget _page(bool loading) {
     return Directionality(
       textDirection: TextDirection.rtl,
       child: Scaffold(
@@ -175,7 +172,7 @@ class _CompleteProfileScreenState extends State<CompleteProfileScreen> {
                         const SizedBox(height: 22),
                         TextField(
                           controller: _name,
-                          enabled: !_loading,
+                          enabled: !loading,
                           style: const TextStyle(color: Colors.white),
                           decoration:
                               _decoration('الاسم', Icons.person_outline_rounded),
@@ -183,7 +180,7 @@ class _CompleteProfileScreenState extends State<CompleteProfileScreen> {
                         const SizedBox(height: 14),
                         TextField(
                           controller: _username,
-                          enabled: !_loading,
+                          enabled: !loading,
                           autocorrect: false,
                           textDirection: TextDirection.ltr,
                           textAlign: TextAlign.left,
@@ -197,7 +194,7 @@ class _CompleteProfileScreenState extends State<CompleteProfileScreen> {
                         ),
                         const SizedBox(height: 24),
                         Opacity(
-                          opacity: _loading ? 0.85 : 1,
+                          opacity: loading ? 0.85 : 1,
                           child: Container(
                             height: 54,
                             decoration: BoxDecoration(
@@ -212,9 +209,9 @@ class _CompleteProfileScreenState extends State<CompleteProfileScreen> {
                               color: Colors.transparent,
                               child: InkWell(
                                 borderRadius: BorderRadius.circular(16),
-                                onTap: _loading ? null : _save,
+                                onTap: loading ? null : _save,
                                 child: Center(
-                                  child: _loading
+                                  child: loading
                                       ? const SizedBox(
                                           width: 24,
                                           height: 24,
@@ -237,9 +234,14 @@ class _CompleteProfileScreenState extends State<CompleteProfileScreen> {
                           ),
                         ),
                         TextButton(
-                          onPressed: _loading
+                          onPressed: loading
                               ? null
-                              : () => FirebaseAuth.instance.signOut(),
+                              : () {
+                                  final cubit =
+                                      context.read<CompleteProfileCubit>();
+                                  switchSystem(null);
+                                  cubit.signOut();
+                                },
                           style: TextButton.styleFrom(
                             foregroundColor: Colors.white54,
                           ),

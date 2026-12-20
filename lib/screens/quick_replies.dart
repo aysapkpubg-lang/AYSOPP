@@ -1,4 +1,5 @@
 import 'package:firebase_database/firebase_database.dart';
+import '../data/local_store.dart';
 import 'package:flutter/material.dart';
 
 /// أقصى عدد للردود السريعة لكل مستخدم
@@ -187,7 +188,7 @@ class _QuickRepliesSheet extends StatelessWidget {
       minChildSize: 0.4,
       maxChildSize: 0.92,
       builder: (ctx, scroll) => StreamBuilder<DatabaseEvent>(
-        stream: quickRepliesRef(uid).onValue,
+        stream: quickRepliesRef(uid).onSaved,
         builder: (ctx, snap) {
           final list = quickRepliesFrom(snap.data?.snapshot.value);
           return Column(

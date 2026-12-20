@@ -1,5 +1,6 @@
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_database/firebase_database.dart';
+import '../data/local_store.dart';
 import 'package:flutter/material.dart';
 
 // الاستطلاع رسالة في الجروب، ونصها علامة تشير إلى بيانات الاستطلاع في
@@ -68,7 +69,7 @@ class PollCard extends StatelessWidget {
     final membersRef = FirebaseDatabase.instance.ref('group_members/$groupId');
 
     return StreamBuilder<DatabaseEvent>(
-      stream: _pollRef.onValue,
+      stream: _pollRef.onSaved,
       builder: (context, snap) {
         if (snap.hasError) {
           return _shell(context, const Text('تعذر تحميل الاستطلاع'));
@@ -101,7 +102,7 @@ class PollCard extends StatelessWidget {
         final voters = votes.values.where((v) => _asMap(v).isNotEmpty).length;
 
         return StreamBuilder<DatabaseEvent>(
-          stream: membersRef.onValue,
+          stream: membersRef.onSaved,
           builder: (context, memSnap) {
             final members = memSnap.data == null
                 ? 0

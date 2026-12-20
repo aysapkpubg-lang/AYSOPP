@@ -388,6 +388,7 @@ Future<String?> pickMediaMessage(BuildContext context) async {
     error = 'فشل الرفع';
   }
   navigator.pop();
+  if (result != null) await MediaCache.put(result.url, File(path));
   if (choice == 'voice') {
     File(path).delete().then((_) {}, onError: (_) {});
   }

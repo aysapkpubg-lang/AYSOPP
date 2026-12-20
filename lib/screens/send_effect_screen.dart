@@ -1,5 +1,6 @@
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_database/firebase_database.dart';
+import '../data/local_store.dart';
 import 'package:flutter/material.dart';
 import 'premium_send_effect.dart';
 
@@ -20,7 +21,7 @@ class SendEffectScreen extends StatelessWidget {
       child: Scaffold(
         appBar: AppBar(title: const Text('تأثير الإرسال')),
         body: StreamBuilder<DatabaseEvent>(
-          stream: grantsRef.onValue,
+          stream: grantsRef.onSaved,
           builder: (context, gSnap) {
             // متاح فقط لمن منحه المشرف فقاعة بتأثير إرسال (المصرية أو الثلجية)
             final g = gSnap.data?.snapshot.value;
@@ -28,7 +29,7 @@ class SendEffectScreen extends StatelessWidget {
                 g is Map && (g['egyptian'] == true || g['icy'] == true);
 
             return StreamBuilder<DatabaseEvent>(
-              stream: ref.onValue,
+              stream: ref.onSaved,
               builder: (context, snap) {
                 // غير المفعّل هو القيمة false فقط؛ أي شيء آخر يعني مفعّل
                 final on = snap.data?.snapshot.value != false;

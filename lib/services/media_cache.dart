@@ -5,9 +5,8 @@ import 'package:http/http.dart' as http;
 import 'package:path_provider/path_provider.dart';
 
 import 'telegram_bots.dart';
-import 'telegram_secrets.dart';
 
-/// تخزين مؤقت للوسائط على الجهاز (صور وفيديو وصوت).
+/// تخزين دائم للوسائط على الجهاز (صور وفيديو وصوت).
 /// أول عرض للملف يحمّله من Telegram، ثم يُعرض من الجهاز في المرات التالية.
 class MediaCache {
   MediaCache._();
@@ -22,7 +21,8 @@ class MediaCache {
   static Future<Directory> _root() async {
     final cached = _dir;
     if (cached != null) return cached;
-    final base = await getTemporaryDirectory();
+    // مجلد دائم: لا يحذفه نظام Android عند ضغط المساحة، فلا يُعاد التحميل
+    final base = await getApplicationSupportDirectory();
     final d = Directory('${base.path}/aysopp_media');
     if (!await d.exists()) await d.create(recursive: true);
     _dir = d;
@@ -63,8 +63,22 @@ class MediaCache {
     final res = await http.get(Uri.parse(
         'https://api.telegram.org/file/bot${pick.token}/$path'));
     if (res.statusCode != 200) return null;
-    await file.writeAsBytes(res.bodyBytes, flush: true);
-    return file;
+    // نكتب في ملف مؤقت ثم نعيد تسميته، فلا يبقى ملف ناقص محفوظاً للأبد
+    final part = File('${file.path}.part');
+    await part.writeAsBytes(res.bodyBytes, flush: true);
+    return part.rename(file.path);
+  }
+
+  /// يحفظ ملفاً رفعه المستخدم بنفسه، فلا يُحمَّل من جديد عند عرضه
+  static Future<void> put(String fileId, File source) async {
+    try {
+      final dir = await _root();
+      final path = '${dir.path}/${_safe(fileId)}$_ext';
+      final part = await source.copy('$path.part');
+      await part.rename(path);
+    } catch (_) {
+      // عند الفشل يُحمَّل الملف من الخادم كالمعتاد
+    }
   }
 
   static Future<String?> _filePath(BotPick pick) async {

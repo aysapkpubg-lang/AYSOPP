@@ -2,13 +2,13 @@ import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_core/firebase_core.dart';
 import 'package:firebase_database/firebase_database.dart';
 import 'package:flutter/material.dart';
-import 'package:google_fonts/google_fonts.dart';
+import 'package:flutter/services.dart';
 import 'firebase_options.dart';
 import 'screens/account_manager.dart';
 import 'screens/app_settings.dart';
-import 'screens/auth_gate.dart';
 import 'screens/connection_banner.dart';
 import 'screens/share_intake.dart';
+import 'screens/system_gate.dart';
 import 'screens/transitions.dart';
 import 'widgets/update_checker.dart';
 
@@ -19,24 +19,141 @@ const Color kAccentBlue = Color(0xFF1E5A99);
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
-  await Firebase.initializeApp(
-    options: DefaultFirebaseOptions.currentPlatform,
-  );
-  // حفظ البيانات (الرسائل وغيرها) محلياً في الجهاز حتى لا تُحمَّل من جديد
-  FirebaseDatabase.instance.setPersistenceEnabled(true);
-  FirebaseDatabase.instance.setPersistenceCacheSizeBytes(20 * 1024 * 1024);
+  try {
+    await Firebase.initializeApp(
+      options: DefaultFirebaseOptions.currentPlatform,
+    ).timeout(const Duration(seconds: 15));
+    // حفظ البيانات (الرسائل وغيرها) محلياً في الجهاز حتى لا تُحمَّل من جديد
+    FirebaseDatabase.instance.setPersistenceEnabled(true);
+    // أقصى حجم يسمح به Firebase، حتى لا تُحذف البيانات المحفوظة مبكراً
+    FirebaseDatabase.instance.setPersistenceCacheSizeBytes(100 * 1024 * 1024);
+  } catch (e, stack) {
+    String? pluginError;
+    try {
+      pluginError = await const MethodChannel('aysopp/crash')
+          .invokeMethod<String>('plugins');
+    } catch (err) {
+      pluginError = 'قناة MainActivity لا تعمل: $err';
+    }
+    // تشخيص مؤقت: نعرض سبب فشل الإقلاع بدل البقاء على الشاشة الزرقاء
+    runApp(MaterialApp(
+      debugShowCheckedModeBanner: false,
+      home: Scaffold(
+        body: SafeArea(
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.all(16),
+            child: SelectableText(
+              'تعذّر تشغيل التطبيق:\n\n$pluginError\n\n$e\n\n$stack',
+              textDirection: TextDirection.rtl,
+            ),
+          ),
+        ),
+      ),
+    ));
+    return;
+  }
   // حد ذاكرة الصور المفكوكة في الرام (الافتراضي أكبر بكثير)
   PaintingBinding.instance.imageCache.maximumSizeBytes = 30 * 1024 * 1024;
   PaintingBinding.instance.imageCache.maximumSize = 100;
+  // تشغيل الواجهة أولاً، ثم بدء الخدمات بعد رسم أول إطار حتى لا يتقطع الإقلاع
+  runApp(const MyApp());
+  WidgetsBinding.instance.addPostFrameCallback((_) => _startServices());
+}
+
+void _startServices() {
+  // أداة تشخيص مؤقتة: عرض تقرير آخر إغلاق إن وُجد
+  _showLastCrashIfAny();
   // مراقبة حالة الاتصال لإظهار شريط الانقطاع أعلى التطبيق
   ConnectionStatus.start();
   // استقبال النصوص والروابط المشاركة من تطبيقات أخرى
   ShareIntake.start();
-  // تحميل الحسابات المحفوظة بعد أول إطار، لأن التخزين المشفّر قد يبطئ الخيط الرئيسي على بعض الأجهزة
-  WidgetsBinding.instance.addPostFrameCallback((_) => AccountManager.start());
+  // تحميل الحسابات المحفوظة (التخزين المشفّر قد يبطئ الخيط الرئيسي)
+  AccountManager.start();
   // تحميل إعدادات المستخدم (ومنها الوضع الداكن) عند تسجيل الدخول أو الخروج
   FirebaseAuth.instance.authStateChanges().listen((_) => AppSettings.load());
-  runApp(const MyApp());
+}
+
+// أداة تشخيص مؤقتة: تعرض تقرير الإغلاق الأخير. احذفها بعد حل المشكلة.
+Future<void> _showLastCrashIfAny() async {
+  const channel = MethodChannel('aysopp/crash');
+  try {
+    final text = await channel.invokeMethod<String>('read');
+    if (text == null || text.isEmpty) return;
+    await channel.invokeMethod('clear');
+    // ننتظر قليلاً حتى يستقر التطبيق قبل عرض النافذة
+    await Future.delayed(const Duration(seconds: 2));
+    final ctx = kAppNavigatorKey.currentContext;
+    if (ctx == null || !ctx.mounted) return;
+    showDialog(
+      context: ctx,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('تقرير آخر إغلاق'),
+        content: SizedBox(
+          width: double.maxFinite,
+          child: SingleChildScrollView(
+            child: SelectableText(
+              text,
+              style: const TextStyle(fontSize: 11),
+            ),
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext),
+            child: const Text('إغلاق'),
+          ),
+        ],
+      ),
+    );
+  } catch (_) {
+    // لا نريد أن تسبب أداة التشخيص خطأ جديداً
+  }
+}
+
+/// مظهر موحّد وحديث لكل النوافذ المنبثقة: حوارات، أوراق سفلية، وقوائم منسدلة
+ThemeData _withModernPopups(ThemeData base) {
+  final scheme = base.colorScheme;
+  return base.copyWith(
+    dialogTheme: DialogThemeData(
+      backgroundColor: scheme.surfaceContainerHigh,
+      surfaceTintColor: Colors.transparent,
+      elevation: 10,
+      shadowColor: Colors.black38,
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(28)),
+      titleTextStyle: TextStyle(
+        fontSize: 20,
+        fontWeight: FontWeight.w800,
+        color: scheme.onSurface,
+      ),
+      contentTextStyle: TextStyle(
+        fontSize: 15,
+        height: 1.5,
+        color: scheme.onSurfaceVariant,
+      ),
+    ),
+    bottomSheetTheme: BottomSheetThemeData(
+      backgroundColor: scheme.surfaceContainerHigh,
+      surfaceTintColor: Colors.transparent,
+      elevation: 8,
+      shadowColor: Colors.black38,
+      showDragHandle: true,
+      dragHandleColor: scheme.onSurfaceVariant.withValues(alpha: 0.4),
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(30)),
+      ),
+    ),
+    popupMenuTheme: PopupMenuThemeData(
+      color: scheme.surfaceContainerHigh,
+      surfaceTintColor: Colors.transparent,
+      elevation: 8,
+      shadowColor: Colors.black26,
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+      textStyle: TextStyle(
+        fontWeight: FontWeight.w600,
+        color: scheme.onSurface,
+      ),
+    ),
+  );
 }
 
 class MyApp extends StatelessWidget {
@@ -52,8 +169,7 @@ class MyApp extends StatelessWidget {
       useMaterial3: true,
       colorScheme: scheme,
       scaffoldBackgroundColor: kDarkBlue,
-      textTheme: GoogleFonts.cairoTextTheme(
-          ThemeData(brightness: Brightness.dark).textTheme),
+      textTheme: ThemeData(brightness: Brightness.dark).textTheme,
       pageTransitionsTheme: const PageTransitionsTheme(
         builders: {
           TargetPlatform.android: SmoothPageTransitionsBuilder(),
@@ -86,8 +202,7 @@ class MyApp extends StatelessWidget {
     return ThemeData(
       useMaterial3: true,
       colorScheme: scheme,
-      textTheme: GoogleFonts.cairoTextTheme(
-          ThemeData(brightness: Brightness.light).textTheme),
+      textTheme: ThemeData(brightness: Brightness.light).textTheme,
       pageTransitionsTheme: const PageTransitionsTheme(
         builders: {
           TargetPlatform.android: SmoothPageTransitionsBuilder(),
@@ -115,10 +230,10 @@ class MyApp extends StatelessWidget {
       builder: (context, dark, _) => MaterialApp(
         navigatorKey: kAppNavigatorKey,
         debugShowCheckedModeBanner: false,
-        theme: _lightTheme(),
-        darkTheme: _darkTheme(),
+        theme: _withModernPopups(_lightTheme()),
+        darkTheme: _withModernPopups(_darkTheme()),
         themeMode: dark ? ThemeMode.dark : ThemeMode.light,
-        home: const UpdateChecker(child: AuthGate()),
+        home: const UpdateChecker(child: SystemGate()),
         builder: (context, child) => ConnectionBannerOverlay(
           child: child ?? const SizedBox.shrink(),
         ),

@@ -12,6 +12,8 @@ import 'profile_widgets.dart';
 import 'profile_visitors.dart';
 import 'reports.dart';
 import 'user_widgets.dart';
+import 'last_system.dart';
+import 'system_gate.dart';
 
 class ProfileScreen extends StatefulWidget {
   const ProfileScreen({super.key});
@@ -22,6 +24,8 @@ class ProfileScreen extends StatefulWidget {
 
 class _ProfileScreenState extends State<ProfileScreen> {
   final String _uid = FirebaseAuth.instance.currentUser!.uid;
+
+  final _scaffoldKey = GlobalKey<ScaffoldState>();
 
   // توثيق البريد الإلكتروني (يختلف عن علامة التوثيق الزرقاء)
   bool _emailVerified = FirebaseAuth.instance.currentUser?.emailVerified ?? true;
@@ -84,6 +88,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
     await Presence.stop();
     // ينسى الجهاز هذا الحساب (الحسابات الأخرى المحفوظة تبقى كما هي)
     await AccountManager.forgetCurrentOnLogout();
+    await switchSystem(null);
     await FirebaseAuth.instance.signOut();
   }
 
@@ -153,10 +158,77 @@ class _ProfileScreenState extends State<ProfileScreen> {
     );
   }
 
+  // الصفحة الجانبية: الإنجازات وما تحتها من بطاقات وخيارات
+  Widget _sidePanel() {
+    return Drawer(
+      child: Directionality(
+        textDirection: TextDirection.rtl,
+        child: SafeArea(
+          child: ListView(
+            padding: const EdgeInsets.symmetric(vertical: 16),
+            children: [
+              AchievementsCard(uid: _uid),
+              const SizedBox(height: 16),
+              if (!_emailVerified &&
+                  FirebaseAuth.instance.currentUser?.email != null) ...[
+                _emailCard(),
+                const SizedBox(height: 16),
+              ],
+              _card(
+                Column(
+                  children: [
+                    _tile(
+                      Icons.visibility_rounded,
+                      const Color(0xFF4D9BE6),
+                      'زوار ملفي الشخصي',
+                      () => _open(const ProfileVisitorsScreen()),
+                    ),
+                    _tile(
+                      Icons.play_circle_rounded,
+                      const Color(0xFFE04F7A),
+                      'ميفو',
+                      () => switchSystem(LastSystem.mevo),
+                    ),
+                    _tile(
+                      Icons.tune_rounded,
+                      const Color(0xFF7C6CF2),
+                      'الإعدادات',
+                      () => _open(const SettingsScreen()),
+                    ),
+                    _tile(
+                      Icons.switch_account_rounded,
+                      const Color(0xFF2F7FD1),
+                      'تبديل الحساب',
+                      () => showAccountSwitcher(context),
+                    ),
+                    _tile(
+                      Icons.rate_review_rounded,
+                      const Color(0xFF2EAD8F),
+                      'إرسال ملاحظة',
+                      () => _open(const FeedbackScreen()),
+                    ),
+                    _tile(
+                      Icons.logout_rounded,
+                      Colors.red,
+                      'تسجيل الخروج',
+                      _logout,
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final media = MediaQuery.of(context);
     return Scaffold(
+      key: _scaffoldKey,
+      endDrawer: _sidePanel(),
       extendBodyBehindAppBar: true,
       appBar: AppBar(
         backgroundColor: Colors.transparent,
@@ -172,6 +244,14 @@ class _ProfileScreenState extends State<ProfileScreen> {
             shadows: [Shadow(color: Colors.black54, blurRadius: 8)],
           ),
         ),
+        actions: [
+          IconButton(
+            tooltip: 'القائمة',
+            onPressed: () => _scaffoldKey.currentState?.openEndDrawer(),
+            icon: const Icon(Icons.menu_rounded, color: Colors.white),
+          ),
+          const SizedBox(width: 4),
+        ],
       ),
       body: Directionality(
         textDirection: TextDirection.rtl,
@@ -184,6 +264,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
                 ProfileHeader(
                   user: user,
                   topInset: media.padding.top + kToolbarHeight,
+                  onEdit: () => _open(const EditProfileScreen()),
                   chips: [
                     if (user.verified)
                       const ProfileChip(
@@ -196,66 +277,8 @@ class _ProfileScreenState extends State<ProfileScreen> {
                 const SizedBox(height: 20),
                 FollowStatsRow(uid: _uid),
                 const SizedBox(height: 16),
-                Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 20),
-                  child: FilledButton.icon(
-                    style: FilledButton.styleFrom(
-                      minimumSize: const Size.fromHeight(52),
-                      shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(18)),
-                      textStyle: const TextStyle(
-                          fontSize: 15, fontWeight: FontWeight.w800),
-                    ),
-                    onPressed: () => _open(const EditProfileScreen()),
-                    icon: const Icon(Icons.edit_rounded),
-                    label: const Text('تعديل الملف الشخصي'),
-                  ),
-                ),
                 BioCard(uid: _uid, editable: true),
                 SocialLinksCard(uid: _uid, editable: true),
-                AchievementsCard(uid: _uid),
-                const SizedBox(height: 16),
-                if (!_emailVerified &&
-                    FirebaseAuth.instance.currentUser?.email != null) ...[
-                  _emailCard(),
-                  const SizedBox(height: 16),
-                ],
-                _card(
-                  Column(
-                    children: [
-                      _tile(
-                        Icons.visibility_rounded,
-                        const Color(0xFF4D9BE6),
-                        'زوار ملفي الشخصي',
-                        () => _open(const ProfileVisitorsScreen()),
-                      ),
-                      _tile(
-                        Icons.tune_rounded,
-                        const Color(0xFF7C6CF2),
-                        'الإعدادات',
-                        () => _open(const SettingsScreen()),
-                      ),
-                      _tile(
-                        Icons.switch_account_rounded,
-                        const Color(0xFF2F7FD1),
-                        'تبديل الحساب',
-                        () => showAccountSwitcher(context),
-                      ),
-                      _tile(
-                        Icons.rate_review_rounded,
-                        const Color(0xFF2EAD8F),
-                        'إرسال ملاحظة',
-                        () => _open(const FeedbackScreen()),
-                      ),
-                      _tile(
-                        Icons.logout_rounded,
-                        Colors.red,
-                        'تسجيل الخروج',
-                        _logout,
-                      ),
-                    ],
-                  ),
-                ),
               ],
             ),
           ),

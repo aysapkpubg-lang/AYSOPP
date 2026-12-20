@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_database/firebase_database.dart';
+import '../data/local_store.dart';
 
 // نظام طلبات المراسلة (مفتاحه معرّف المحادثة)
 // msg_requests/معرّف_المحادثة = { chatId, sender, recipient, time, sent, status }
@@ -82,7 +83,7 @@ Stream<List<Map<String, dynamic>>> watchIncomingRequests() {
           .ref('msg_requests')
           .orderByChild('recipient')
           .equalTo(_me)
-          .onValue
+          .onSaved
           .listen((e) {
         final v = e.snapshot.value;
         final list = <Map<String, dynamic>>[];

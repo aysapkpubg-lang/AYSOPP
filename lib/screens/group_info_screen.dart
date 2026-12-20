@@ -1,5 +1,6 @@
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_database/firebase_database.dart';
+import '../data/local_store.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'avatar_service.dart';
@@ -30,9 +31,9 @@ class _GroupInfoScreenState extends State<GroupInfoScreen> {
   final _db = FirebaseDatabase.instance;
 
   late final Stream<DatabaseEvent> _groupStream =
-      _db.ref('groups/${widget.groupId}').onValue;
+      _db.ref('groups/${widget.groupId}').onSaved;
   late final Stream<DatabaseEvent> _membersStream =
-      _db.ref('group_members/${widget.groupId}').onValue;
+      _db.ref('group_members/${widget.groupId}').onSaved;
   Stream<DatabaseEvent>? _bannedListStream;
 
   String _ownerUid = '';
@@ -227,7 +228,7 @@ class _GroupInfoScreenState extends State<GroupInfoScreen> {
   // زر الطلب للجروب الخاص، ويتحول إلى إلغاء الطلب إذا كان معلقاً
   Widget _requestButton() {
     return StreamBuilder<DatabaseEvent>(
-      stream: _db.ref('join_requests/${widget.groupId}/$_myUid').onValue,
+      stream: _db.ref('join_requests/${widget.groupId}/$_myUid').onSaved,
       builder: (context, rSnap) {
         if (!rSnap.hasData) return const SizedBox.shrink();
         if (rSnap.data!.snapshot.exists) {
@@ -270,7 +271,7 @@ class _GroupInfoScreenState extends State<GroupInfoScreen> {
   // بطاقة الوضع البطيء للمالك والمشرفين: اختيار الفاصل بين رسائل الأعضاء
   Widget _slowModeCard() {
     return StreamBuilder<DatabaseEvent>(
-      stream: _db.ref('group_slow/${widget.groupId}').onValue,
+      stream: _db.ref('group_slow/${widget.groupId}').onSaved,
       builder: (context, snap) {
         final raw = snap.data?.snapshot.value;
         final current = raw is num ? raw.toInt() : 0;
@@ -370,7 +371,7 @@ class _GroupInfoScreenState extends State<GroupInfoScreen> {
   Widget _requestsEntry() {
     if (!_isPrivate) return const SizedBox.shrink();
     return StreamBuilder<DatabaseEvent>(
-      stream: _db.ref('join_requests/${widget.groupId}').onValue,
+      stream: _db.ref('join_requests/${widget.groupId}').onSaved,
       builder: (context, snap) {
         final raw = snap.data?.snapshot.value;
         final n = raw is Map ? raw.length : 0;
@@ -596,10 +597,10 @@ class _GroupInfoScreenState extends State<GroupInfoScreen> {
   Widget _membershipAction() {
     if (_isRealOwner) return const SizedBox.shrink();
     return StreamBuilder<DatabaseEvent>(
-      stream: _db.ref('group_banned/${widget.groupId}/$_myUid').onValue,
+      stream: _db.ref('group_banned/${widget.groupId}/$_myUid').onSaved,
       builder: (context, bSnap) {
         return StreamBuilder<DatabaseEvent>(
-          stream: _db.ref('group_members/${widget.groupId}/$_myUid').onValue,
+          stream: _db.ref('group_members/${widget.groupId}/$_myUid').onSaved,
           builder: (context, mSnap) {
             if (!bSnap.hasData || !mSnap.hasData) return const SizedBox.shrink();
             final banned = bSnap.data!.snapshot.exists;
@@ -786,7 +787,7 @@ class _GroupInfoScreenState extends State<GroupInfoScreen> {
       return const SizedBox.shrink();
     }
     _bannedListStream ??=
-        _db.ref('group_banned/${widget.groupId}').onValue;
+        _db.ref('group_banned/${widget.groupId}').onSaved;
     return StreamBuilder<DatabaseEvent>(
       key: ValueKey(_bannedListStream),
       stream: _bannedListStream,

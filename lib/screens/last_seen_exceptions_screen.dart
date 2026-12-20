@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_database/firebase_database.dart';
+import '../data/local_store.dart';
 import 'package:flutter/material.dart';
 
 /// قائمة الأشخاص الذين يرون آخر ظهورك رغم أنك أخفيته عن الجميع
@@ -28,7 +29,7 @@ class _LastSeenExceptionsScreenState extends State<LastSeenExceptionsScreen> {
     super.initState();
     _sub = FirebaseDatabase.instance
         .ref('last_seen_exceptions/$_me')
-        .onValue
+        .onSaved
         .listen((e) async {
       final v = e.snapshot.value;
       final uids = v is Map ? v.keys.map((k) => '$k').toList() : <String>[];

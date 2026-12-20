@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:firebase_database/firebase_database.dart';
+import '../data/local_store.dart';
 import 'package:flutter/material.dart';
 
 /// مدة بقاء الرسائل والإشعارات والبلاغات والملاحظات قبل حذفها تلقائياً (71 ساعة من وقت الإرسال في الخادم)
@@ -18,7 +19,7 @@ class ServerClock {
   static void start() {
     _sub ??= FirebaseDatabase.instance
         .ref('.info/serverTimeOffset')
-        .onValue
+        .onSaved
         .listen((e) {
       final v = e.snapshot.value;
       if (v is num) offset = v.toInt();
@@ -64,12 +65,12 @@ class Unread {
     ServerClock.start();
     final db = FirebaseDatabase.instance;
 
-    _chatsSub = db.ref('user_chats/$uid').onValue.listen((e) {
+    _chatsSub = db.ref('user_chats/$uid').onSaved.listen((e) {
       final raw = e.snapshot.value;
       _sync('c', raw is Map ? raw.keys.map((k) => '$k').toSet() : <String>{});
     }, onError: (_) {});
 
-    _groupsSub = db.ref('user_groups/$uid').onValue.listen((e) {
+    _groupsSub = db.ref('user_groups/$uid').onSaved.listen((e) {
       final raw = e.snapshot.value;
       _groupIds =
           raw is Map ? raw.keys.map((k) => '$k').toSet() : <String>{};
@@ -77,7 +78,7 @@ class Unread {
       _initMarkers();
     }, onError: (_) {});
 
-    _markedSub = db.ref('chat_marked_unread/$uid').onValue.listen((e) {
+    _markedSub = db.ref('chat_marked_unread/$uid').onSaved.listen((e) {
       final raw = e.snapshot.value;
       _marked = raw is Map
           ? {for (final en in raw.entries) if (en.value == true) '${en.key}'}
@@ -86,7 +87,7 @@ class Unread {
     }, onError: (_) {});
 
     // وقت آخر قراءة لكل جروب
-    _clearedSub = db.ref('chat_cleared/$uid').onValue.listen((e) {
+    _clearedSub = db.ref('chat_cleared/$uid').onSaved.listen((e) {
       final raw = e.snapshot.value;
       _cleared = raw is Map
           ? {
@@ -98,7 +99,7 @@ class Unread {
     }, onError: (_) {});
 
     // وقت آخر قراءة لكل جروب
-    _readsSub = db.ref('group_reads/$uid').onValue.listen((e) {
+    _readsSub = db.ref('group_reads/$uid').onSaved.listen((e) {
       final raw = e.snapshot.value;
       _reads = raw is Map
           ? {
@@ -178,7 +179,7 @@ class Unread {
       _msgSubs[key] = ref
           .orderByChild('time')
           .limitToLast(100)
-          .onValue
+          .onSaved
           .listen((e) => _onMessages(kind, key, e.snapshot.value, uid),
               // محادثة معلّقة (طلب مراسلة) ترفض القراءة: نسمح بإعادة الاشتراك لاحقاً
               onError: (_) => _msgSubs.remove(key)?.cancel());
@@ -390,7 +391,7 @@ class Notices {
     ServerClock.start();
     final db = FirebaseDatabase.instance;
 
-    _allSub = db.ref('notifications_all').limitToLast(100).onValue.listen((e) {
+    _allSub = db.ref('notifications_all').limitToLast(100).onSaved.listen((e) {
       _all = _parse(e.snapshot.value);
       // حذف الإشعارات العامة المنتهية (تسمح القواعد لأي مستخدم بحذف المنتهي فقط)
       final cutoff = _cutoff();
@@ -400,7 +401,7 @@ class Notices {
       _rebuild();
     }, onError: (_) {});
 
-    _mineSub = db.ref('user_notifications/$uid').onValue.listen((e) {
+    _mineSub = db.ref('user_notifications/$uid').onSaved.listen((e) {
       _mine = _parse(e.snapshot.value);
       // حذف إشعاراتي المنتهية (أقدم من 3 أيام)
       final cutoff = _cutoff();
@@ -410,14 +411,14 @@ class Notices {
       _rebuild();
     }, onError: (_) {});
 
-    _readsSub = db.ref('notif_reads/$uid').onValue.listen((e) {
+    _readsSub = db.ref('notif_reads/$uid').onSaved.listen((e) {
       final raw = e.snapshot.value;
       _reads = raw is Map ? raw.keys.map((k) => '$k').toSet() : <String>{};
       _rebuild();
     }, onError: (_) {});
 
     // من تابعني: follow_notifs/<أنا>/<المتابِع> = {time}
-    _followSub = db.ref('follow_notifs/$uid').onValue.listen((e) {
+    _followSub = db.ref('follow_notifs/$uid').onSaved.listen((e) {
       final raw = e.snapshot.value;
       final out = <NoticeData>[];
       final cutoff = _cutoff();

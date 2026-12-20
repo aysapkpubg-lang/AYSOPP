@@ -1,28 +1,40 @@
-import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter_bloc/flutter_bloc.dart';
+import '../blocs/auth/auth_cubit.dart';
+import '../blocs/auth/auth_state.dart';
 import 'account_manager.dart';
-import 'social_auth.dart';
-import 'username.dart';
-import 'verify_email_screen.dart';
 
-class LoginScreen extends StatefulWidget {
+class LoginScreen extends StatelessWidget {
   const LoginScreen({super.key});
 
   @override
-  State<LoginScreen> createState() => _LoginScreenState();
+  Widget build(BuildContext context) {
+    return BlocProvider(
+      create: (_) => AuthCubit(),
+      child: const _LoginView(),
+    );
+  }
 }
 
-class _LoginScreenState extends State<LoginScreen> {
+class _LoginView extends StatefulWidget {
+  const _LoginView();
+
+  @override
+  State<_LoginView> createState() => _LoginViewState();
+}
+
+class _LoginViewState extends State<_LoginView> {
   final _name = TextEditingController();
   final _username = TextEditingController();
   final _email = TextEditingController();
   final _password = TextEditingController();
-  bool _isLogin = true;
-  bool _loading = false;
   bool _obscure = true;
 
+  AuthCubit get _cubit => context.read<AuthCubit>();
+  bool get _isLogin => _cubit.state.isLogin;
+  bool get _loading => _cubit.state.loading;
+
   void _showError(String message) {
-    if (!mounted) return;
     ScaffoldMessenger.of(context)
       ..hideCurrentSnackBar()
       ..showSnackBar(SnackBar(
@@ -32,108 +44,19 @@ class _LoginScreenState extends State<LoginScreen> {
       ));
   }
 
-  Future<void> _submit() async {
-    if (_loading) return;
-    if (_email.text.trim().isEmpty || _password.text.trim().isEmpty) {
-      _showError('أدخل البريد الإلكتروني وكلمة المرور');
-      return;
-    }
+  void _submit() {
     FocusScope.of(context).unfocus();
-    setState(() => _loading = true);
-    try {
-      if (_isLogin) {
-        await _login();
-        return;
-      }
-      await _register();
-    } on FirebaseAuthException catch (e) {
-      _showError(_authMessage(e));
-    } on FirebaseException catch (e) {
-      _showError('خطأ في قاعدة البيانات: ${e.message ?? e.code}');
-    } catch (e) {
-      _showError('حدث خطأ غير متوقع: $e');
-    } finally {
-      if (mounted) setState(() => _loading = false);
-    }
-  }
-
-  Future<void> _register() async {
-    // التحقق من المدخلات محلياً قبل أي طلب للخادم
-    final name = _name.text.trim();
-    if (name.isEmpty) {
-      _showError('أدخل الاسم');
-      return;
-    }
-    final usernameError = validateUsername(_username.text);
-    if (usernameError != null) {
-      _showError(usernameError);
-      return;
-    }
-
-    final password = _password.text.trim();
-    final cred = await FirebaseAuth.instance.createUserWithEmailAndPassword(
-      email: _email.text.trim(),
-      password: password,
+    _cubit.submit(
+      name: _name.text,
+      username: _username.text,
+      email: _email.text,
+      password: _password.text,
     );
-    final user = cred.user!;
-    // نحفظ الحساب على الجهاز ليمكن التبديل إليه لاحقاً
-    await AccountManager.rememberPassword(user, password);
-
-    // لا تُكتب بيانات في قاعدة البيانات قبل التحقق، ونحفظها مؤقتاً على الجهاز
-    await savePendingRegistration(
-      uid: user.uid,
-      name: name,
-      username: _username.text.trim(),
-    );
-    await user.sendEmailVerification();
-    // بعد إنشاء الحساب تظهر تلقائياً شاشة التحقق من البريد (AuthGate)
   }
 
-  Future<void> _login() async {
-    // بعد الدخول، AuthGate يختار: شاشة التحقق لغير الموثّق، أو إكمال الحساب ثم التطبيق
-    final password = _password.text.trim();
-    final cred = await FirebaseAuth.instance.signInWithEmailAndPassword(
-      email: _email.text.trim(),
-      password: password,
-    );
-    // نحفظ كلمة المرور مشفّرة على الجهاز للتبديل السريع بين الحسابات
-    final user = cred.user;
-    if (user != null) await AccountManager.rememberPassword(user, password);
-  }
+  void _resetPassword() => _cubit.resetPassword(_email.text);
 
-  // إرسال رابط إعادة تعيين كلمة المرور إلى البريد المدخل
-  Future<void> _resetPassword() async {
-    final email = _email.text.trim();
-    if (email.isEmpty) {
-      _showError('أدخل بريدك الإلكتروني أولاً');
-      return;
-    }
-    try {
-      await FirebaseAuth.instance.sendPasswordResetEmail(email: email);
-      _showError('تم إرسال رابط إعادة تعيين كلمة المرور إلى بريدك');
-    } on FirebaseAuthException catch (e) {
-      _showError(_authMessage(e));
-    } catch (e) {
-      _showError('تعذر إرسال الرابط: $e');
-    }
-  }
-
-  String _authMessage(FirebaseAuthException e) {
-    switch (e.code) {
-      case 'email-already-in-use':
-        return 'هذا البريد مسجّل مسبقاً';
-      case 'invalid-email':
-        return 'البريد الإلكتروني غير صالح';
-      case 'weak-password':
-        return 'كلمة المرور ضعيفة، استخدم 6 أحرف على الأقل';
-      case 'invalid-credential':
-      case 'wrong-password':
-      case 'user-not-found':
-        return 'البريد أو كلمة المرور غير صحيحة';
-      default:
-        return e.message ?? 'حدث خطأ';
-    }
-  }
+  void _googleSignIn() => _cubit.googleSignIn();
 
   @override
   void dispose() {
@@ -153,7 +76,7 @@ class _LoginScreenState extends State<LoginScreen> {
   void _switchMode(bool login) {
     if (_loading || _isLogin == login) return;
     FocusScope.of(context).unfocus();
-    setState(() => _isLogin = login);
+    _cubit.switchMode(login);
   }
 
   InputDecoration _decoration({
@@ -377,6 +300,14 @@ class _LoginScreenState extends State<LoginScreen> {
 
   @override
   Widget build(BuildContext context) {
+    return BlocConsumer<AuthCubit, AuthState>(
+      listenWhen: (previous, current) => previous.notice != current.notice,
+      listener: (context, state) => _showError(state.notice!.message),
+      builder: (context, state) => _screen(),
+    );
+  }
+
+  Widget _screen() {
     return Directionality(
       textDirection: TextDirection.rtl,
       child: Scaffold(
@@ -449,22 +380,6 @@ class _LoginScreenState extends State<LoginScreen> {
         ),
       ),
     );
-  }
-
-  // تسجيل الدخول بحساب Google
-  Future<void> _googleSignIn() async {
-    if (_loading) return;
-    setState(() => _loading = true);
-    try {
-      await signInWithGoogle();
-      // AuthGate يكمل الباقي تلقائياً عند تغيّر حالة الدخول
-    } on FirebaseAuthException catch (e) {
-      _showError(_authMessage(e));
-    } catch (e) {
-      _showError('تعذر تسجيل الدخول بحساب Google: $e');
-    } finally {
-      if (mounted) setState(() => _loading = false);
-    }
   }
 
   Widget _socialButton({

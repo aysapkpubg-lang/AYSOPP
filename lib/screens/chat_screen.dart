@@ -3,7 +3,9 @@ import 'dart:math' as math;
 
 import 'package:firebase_auth/firebase_auth.dart' hide UserInfo;
 import 'package:firebase_database/firebase_database.dart';
+import '../data/local_store.dart';
 import 'package:flutter/material.dart';
+import '../data/app_database.dart';
 import 'package:flutter/services.dart';
 import 'reply_widgets.dart';
 import 'chat_sounds.dart';
@@ -74,6 +76,9 @@ class _ChatScreenState extends State<ChatScreen> {
   static const Duration _messageLifetime = Duration(hours: 71);
 
   StreamSubscription<DatabaseEvent>? _msgSub;
+  int _msgLimit = 100;
+  bool _loadingOlder = false;
+  bool _noMoreOlder = false;
   // وقت آخر مسح للسجل عندي (الرسائل الأقدم منه مخفية عندي فقط)
   int _clearedAt = 0;
   StreamSubscription<DatabaseEvent>? _clearedSub;
@@ -99,25 +104,42 @@ class _ChatScreenState extends State<ChatScreen> {
     // لا يتجاوز الباقي 71 ساعة حتى لو اختلفت الساعات قليلاً
     final elapsed = (_nowMs - t).clamp(0, _messageLifetime.inMilliseconds);
     final remaining = _messageLifetime.inMilliseconds - elapsed;
-    if (remaining <= 0) return 'تُحذف الآن';
+    if (remaining <= 0) return 'محفوظة على جهازك';
     final hours = (remaining / Duration.millisecondsPerHour).ceil();
     return '$hours س';
   }
 
   // حذف الرسائل المنتهية من قاعدة البيانات وإخفاؤها من الشاشة
   void _purgeExpired() {
-    final expired = _messages.where(_isExpired).toList();
-    if (expired.isEmpty) return;
-    for (final m in expired) {
+    // تُحذف من الخادم فقط، وتبقى معروضة من نسخة الجهاز
+    for (final m in _messages.where(_isExpired)) {
+      final id = m['id'] as String;
+      if (!_purgedIds.add(id)) continue;
       // قد تمنع قواعد الأمان حذف رسالة الطرف الآخر، لذلك نتجاهل الخطأ
-      _messagesRef.child(m['id'] as String).remove().catchError((_) {});
+      _messagesRef.child(id).remove().catchError((_) {});
     }
-    if (mounted) {
-      setState(() {
-        _messages = _messages.where((m) => !_isExpired(m)).toList();
-        _byId = {for (final m in _messages) m['id'] as String: m};
-      });
-    }
+  }
+
+  final Set<String> _purgedIds = {};
+  // عدد رسائل آخر دفعة من الخادم (لتحميل الأقدم)
+  int _serverCount = 0;
+
+  // حذف رسالة لم تعد على الخادم من هذا الجهاز
+  Future<void> _deleteLocal(String id) async {
+    await AppDatabase.instance.deleteMessage(_myUid, _chatId, id);
+    _rawMessages = _rawMessages.where((m) => m['id'] != id).toList();
+    await _render();
+  }
+
+  // دمج رسائل الجهاز القديمة مع رسائل الخادم، مرتبة بالوقت
+  List<Map<String, dynamic>> _withArchive(List<Map<String, dynamic>> older,
+      List<Map<String, dynamic>> list) {
+    final ids = list.map((m) => m['id']).toSet();
+    return [
+      ...older.where((m) => _isExpired(m) && !ids.contains(m['id'])),
+      ...list,
+    ]..sort((a, b) =>
+        ((a['time'] ?? 0) as int).compareTo((b['time'] ?? 0) as int));
   }
 
   // ---------- التشفير ----------
@@ -182,11 +204,6 @@ class _ChatScreenState extends State<ChatScreen> {
   String? _otherStyle;
   StreamSubscription<DatabaseEvent>? _meStyleSub;
   StreamSubscription<DatabaseEvent>? _otherStyleSub;
-  // باقة الطرفين لتأثير الإرسال الذهبي (0 = مجانية)
-  int _meTier = 0;
-  int _otherTier = 0;
-  StreamSubscription<DatabaseEvent>? _meTierSub;
-  StreamSubscription<DatabaseEvent>? _otherTierSub;
   // حظر الأدمن لي من المراسلة الخاصة (لا ينطبق على الأدمن)
   bool _dmBanned = false;
   StreamSubscription<UserBans>? _banSub;
@@ -201,6 +218,8 @@ class _ChatScreenState extends State<ChatScreen> {
   StreamSubscription<DatabaseEvent>? _reactSub;
 
   Future<void> _toggleReaction(String msgId, String emoji) async {
+    final target = _byId[msgId];
+    if (target != null && _isExpired(target)) return;
     final ref = FirebaseDatabase.instance
         .ref('chat_reactions/$_chatId/$msgId/$_myUid');
     try {
@@ -217,6 +236,7 @@ class _ChatScreenState extends State<ChatScreen> {
 
   // قائمة اختيار الإيموجي عند الضغطة الواحدة على الرسالة
   Future<void> _showReactPicker(Map<String, dynamic> m) async {
+    if (_isExpired(m)) return;
     final id = m['id'] as String;
     final emoji =
         await showReactionSheet(context, selected: _reactions[id]?[_myUid]);
@@ -278,7 +298,7 @@ class _ChatScreenState extends State<ChatScreen> {
       out.add(Map<String, dynamic>.from(o));
     }
     // أول رسالة غير مقروءة عند فتح المحادثة: تُحدَّد مرة واحدة قبل تعليمها مقروءة
-    if (!_unreadCaptured && out.isNotEmpty) {
+    if (!_fromCache && !_unreadCaptured && out.isNotEmpty) {
       _unreadCaptured = true;
       for (final m in out) {
         if (m['sender'] != _myUid && m['seen'] != true) {
@@ -291,8 +311,11 @@ class _ChatScreenState extends State<ChatScreen> {
       _messages = out;
       _byId = {for (final m in out) m['id'] as String: m};
     });
-    _purgeExpired();
-    _markSeen(_messages);
+    // لا نعلّم الرسائل ولا نحذفها اعتماداً على النسخة المحلية
+    if (!_fromCache) {
+      _purgeExpired();
+      _markSeen(_messages);
+    }
   }
 
   @override
@@ -303,57 +326,42 @@ class _ChatScreenState extends State<ChatScreen> {
     }, onError: (_) {});
     _blockSub = FirebaseDatabase.instance
         .ref('chat_blocks/$_chatId')
-        .onValue
+        .onSaved
         .listen((e) {
       final v = e.snapshot.value;
       if (mounted) setState(() => _chatBlocks = v is Map ? v : {});
     }, onError: (_) {});
     _meVerSub = FirebaseDatabase.instance
         .ref('users/$_myUid/isVerified')
-        .onValue
+        .onSaved
         .listen((e) {
       if (mounted) setState(() => _meVerified = e.snapshot.value == true);
     }, onError: (_) {});
     _otherVerSub = FirebaseDatabase.instance
         .ref('users/${widget.otherUid}/isVerified')
-        .onValue
+        .onSaved
         .listen((e) {
       if (mounted) setState(() => _otherVerified = e.snapshot.value == true);
     }, onError: (_) {});
     // مظهر فقاعة الطرفين
     _meStyleSub = FirebaseDatabase.instance
         .ref('user_bubble_style/$_myUid')
-        .onValue
+        .onSaved
         .listen((e) {
       final v = e.snapshot.value;
       if (mounted) setState(() => _meStyle = v is String ? v : null);
     }, onError: (_) {});
     _otherStyleSub = FirebaseDatabase.instance
         .ref('user_bubble_style/${widget.otherUid}')
-        .onValue
+        .onSaved
         .listen((e) {
       final v = e.snapshot.value;
       if (mounted) setState(() => _otherStyle = v is String ? v : null);
     }, onError: (_) {});
-    // باقة الطرفين (تأثير الإرسال الذهبي للبريميوم)
-    _meTierSub = FirebaseDatabase.instance
-        .ref('users/$_myUid/tier')
-        .onValue
-        .listen((e) {
-      final v = e.snapshot.value;
-      if (mounted) setState(() => _meTier = v is num ? v.toInt() : 0);
-    }, onError: (_) {});
-    _otherTierSub = FirebaseDatabase.instance
-        .ref('users/${widget.otherUid}/tier')
-        .onValue
-        .listen((e) {
-      final v = e.snapshot.value;
-      if (mounted) setState(() => _otherTier = v is num ? v.toInt() : 0);
-    }, onError: (_) {});
     // إزالة حالة الكتابة تلقائياً إذا انقطع الاتصال
     _myTypingRef.onDisconnect().remove();
 
-    _typingSub = _otherTypingRef.onValue.listen((event) {
+    _typingSub = _otherTypingRef.onSaved.listen((event) {
       if (mounted) {
         setState(() => _otherTyping = event.snapshot.value == true);
       }
@@ -361,7 +369,7 @@ class _ChatScreenState extends State<ChatScreen> {
 
     _offsetSub = FirebaseDatabase.instance
         .ref('.info/serverTimeOffset')
-        .onValue
+        .onSaved
         .listen((event) {
       final v = event.snapshot.value;
       if (v is num) _serverOffset = v.toInt();
@@ -378,7 +386,7 @@ class _ChatScreenState extends State<ChatScreen> {
     // التفاعلات بالإيموجي لكل رسائل المحادثة
     _reactSub = FirebaseDatabase.instance
         .ref('chat_reactions/$_chatId')
-        .onValue
+        .onSaved
         .listen((e) {
       final v = e.snapshot.value;
       final out = <String, Map<String, String>>{};
@@ -398,7 +406,7 @@ class _ChatScreenState extends State<ChatScreen> {
     // استعادة المسودة المحفوظة لهذه المحادثة (مرة واحدة عند الفتح)
     _draftSub = FirebaseDatabase.instance
         .ref('drafts/$_myUid/$_chatId')
-        .onValue
+        .onSaved
         .listen((e) {
       if (_draftRestored) return;
       _draftRestored = true;
@@ -409,23 +417,44 @@ class _ChatScreenState extends State<ChatScreen> {
             TextSelection.collapsed(offset: _controller.text.length);
       }
     }, onError: (_) {});
-    _savedSub = savedRefFor(_myUid).onValue.listen((e) {
+    _savedSub = savedRefFor(_myUid).onSaved.listen((e) {
       final v = e.snapshot.value;
       final ids = v is Map ? v.keys.map((k) => k.toString()).toSet() : <String>{};
       if (mounted) setState(() => _savedIds = ids);
     }, onError: (_) {});
-    _pinSub = _pinsRef.onValue.listen((e) {
+    _pinSub = _pinsRef.onSaved.listen((e) {
       if (mounted) setState(() => _pins = activePins(e.snapshot.value));
     }, onError: (_) {});
 
     // حفظ رسائل المحادثة محلياً
     _messagesRef.orderByChild('time').limitToLast(100).keepSynced(true);
 
+    _loadCachedMessages();
+    _subscribeMessages();
+
+    // فتح المحادثة يزيل علامة «غير مقروءة» التي وضعها المستخدم
+    FirebaseDatabase.instance
+        .ref('chat_marked_unread/$_myUid/$_chatId')
+        .remove()
+        .catchError((_) {});
+
+    _clearedSub = FirebaseDatabase.instance
+        .ref('chat_cleared/$_myUid/$_chatId')
+        .onSaved
+        .listen((e) {
+      final v = e.snapshot.value;
+      _clearedAt = v is num ? v.toInt() : 0;
+      _render();
+    }, onError: (_) {});
+  }
+
+  void _subscribeMessages() {
     _msgSub = _messagesRef
         .orderByChild('time')
-        .limitToLast(100)
-        .onValue
+        .limitToLast(_msgLimit)
+        .onSaved
         .listen((event) {
+      _loadingOlder = false;
       final raw = event.snapshot.value as Map<dynamic, dynamic>? ?? {};
       final list = raw.entries.map((e) {
         return <String, dynamic>{
@@ -436,30 +465,74 @@ class _ChatScreenState extends State<ChatScreen> {
         ..sort((a, b) =>
             ((a['time'] ?? 0) as int).compareTo((b['time'] ?? 0) as int));
 
-      _rawMessages = list;
+      _serverCount = list.length;
+      _rawMessages = _withArchive(_rawMessages, list);
+      _fromCache = false;
       _incomingSounds.check(list, _myUid);
       _render();
+      _cacheMessages(list);
     });
+  }
 
-    // فتح المحادثة يزيل علامة «غير مقروءة» التي وضعها المستخدم
-    FirebaseDatabase.instance
-        .ref('chat_marked_unread/$_myUid/$_chatId')
-        .remove()
-        .catchError((_) {});
+  // هل المعروض حالياً من قاعدة البيانات المحلية؟
+  bool _fromCache = false;
 
-    _clearedSub = FirebaseDatabase.instance
-        .ref('chat_cleared/$_myUid/$_chatId')
-        .onValue
-        .listen((e) {
-      final v = e.snapshot.value;
-      _clearedAt = v is num ? v.toInt() : 0;
-      _render();
-    }, onError: (_) {});
+  Future<void> _cacheMessages(List<Map<String, dynamic>> list) async {
+    try {
+      // القائمة كاملة فقط إذا كنا متصلين وأقل من الحد المطلوب
+      final complete = list.length < _msgLimit &&
+          (await FirebaseDatabase.instance.ref('.info/connected').onSaved.first)
+                  .snapshot
+                  .value ==
+              true;
+      await AppDatabase.instance
+          .saveMessages(_myUid, _chatId, list, complete: complete);
+    } catch (_) {
+      // فشل التخزين المحلي لا يوقف المحادثة
+    }
+  }
+
+  Future<void> _loadCachedMessages() async {
+    try {
+      final cached =
+          await AppDatabase.instance.messages(_myUid, _chatId);
+      if (mounted && cached.isNotEmpty) {
+        if (_rawMessages.isEmpty) {
+          _rawMessages = cached;
+          _fromCache = true;
+        } else {
+          // وصل الخادم أولاً: نضيف القديم المحفوظ فقط
+          _rawMessages = _withArchive(cached, _rawMessages);
+        }
+        _render();
+      }
+    } catch (_) {}
+  }
+
+  // تحميل دفعة أقدم من الرسائل عند الوصول لأعلى المحادثة
+  void _loadOlderMessages() {
+    if (_loadingOlder || _noMoreOlder) return;
+    if (_serverCount < _msgLimit) {
+      _noMoreOlder = true;
+      return;
+    }
+    _loadingOlder = true;
+    _msgLimit += 100;
+    _msgSub?.cancel();
+    _subscribeMessages();
+  }
+
+  void _onListScroll() {
+    final p = _listCtl?.position;
+    if (p == null || !p.hasPixels) return;
+    // القائمة معكوسة: أعلى المحادثة هو أقصى مدى للتمرير
+    if (p.pixels >= p.maxScrollExtent - 300) _loadOlderMessages();
   }
 
   @override
   void dispose() {
     _msgSub?.cancel();
+    _listCtl?.removeListener(_onListScroll);
     _clearedSub?.cancel();
     _reactSub?.cancel();
     _pinSub?.cancel();
@@ -475,8 +548,6 @@ class _ChatScreenState extends State<ChatScreen> {
     _meVerSub?.cancel();
     _otherVerSub?.cancel();
     _meStyleSub?.cancel();
-    _meTierSub?.cancel();
-    _otherTierSub?.cancel();
     _otherStyleSub?.cancel();
     _typingSub?.cancel();
     _offsetSub?.cancel();
@@ -508,6 +579,8 @@ class _ChatScreenState extends State<ChatScreen> {
   // تعليم رسائل الطرف الآخر كمستلمة ومقروءة
   void _markSeen(List<Map<String, dynamic>> list) {
     for (final m in list) {
+      // المحفوظة فقط على الجهاز لا نكتب عليها في الخادم
+      if (_isExpired(m)) continue;
       if (m['sender'] != _myUid && m['delivered'] != true) {
         _messagesRef.child(m['id'] as String).child('delivered').set(true);
       }
@@ -787,6 +860,10 @@ class _ChatScreenState extends State<ChatScreen> {
   GlobalKey _keyFor(String id) => _itemKeys.putIfAbsent(id, () => GlobalKey());
 
   ScrollController _attachCtl(ScrollController c) {
+    if (_listCtl != c) {
+      _listCtl?.removeListener(_onListScroll);
+      c.addListener(_onListScroll);
+    }
     _listCtl = c;
     return c;
   }
@@ -977,7 +1054,7 @@ class _ChatScreenState extends State<ChatScreen> {
                 Text('إبلاغ'),
               ]),
             ),
-          if (isMe && !locked && !isSticker)
+          if (isMe && !locked && !isSticker && !_isExpired(m))
             SimpleDialogOption(
               onPressed: () {
                 Navigator.pop(ctx);
@@ -1006,7 +1083,7 @@ class _ChatScreenState extends State<ChatScreen> {
                     : 'حفظ بنجمة'),
               ]),
             ),
-          if (!locked && !isSticker)
+          if (!locked && !isSticker && !_isExpired(m))
             SimpleDialogOption(
               onPressed: () {
                 Navigator.pop(ctx);
@@ -1020,7 +1097,7 @@ class _ChatScreenState extends State<ChatScreen> {
                 Text(_isPinned(m['id'] as String) ? 'إلغاء التثبيت' : 'تثبيت'),
               ]),
             ),
-          if (isMe)
+          if (isMe || _isExpired(m))
             SimpleDialogOption(
               onPressed: () {
                 Navigator.pop(ctx);
@@ -1161,6 +1238,10 @@ class _ChatScreenState extends State<ChatScreen> {
       ),
     );
     if (ok != true) return;
+    if (_isExpired(m)) {
+      await _deleteLocal(m['id'] as String);
+      return;
+    }
     try {
       await _messagesRef.child(m['id'] as String).remove();
       // إزالة تثبيت الرسالة المحذوفة معها
@@ -1302,7 +1383,9 @@ class _ChatScreenState extends State<ChatScreen> {
 
   Future<void> _bulkDelete() async {
     // في الدردشة الخاصة لا يُحذف إلا ما أرسلته أنا
-    final mine = _selectedMsgs().where((m) => m['sender'] == _myUid).toList();
+    final mine = _selectedMsgs()
+        .where((m) => m['sender'] == _myUid || _isExpired(m))
+        .toList();
     if (mine.isEmpty) return;
     final ok = await showDialog<bool>(
       context: context,
@@ -1325,6 +1408,7 @@ class _ChatScreenState extends State<ChatScreen> {
     if (ok != true) return;
     await Future.wait(mine.map((m) async {
       final id = m['id'] as String;
+      if (_isExpired(m)) return _deleteLocal(id);
       await _messagesRef.child(id).remove().catchError((_) {});
       await _pinsRef.child(id).remove().catchError((_) {});
     }));
@@ -1612,7 +1696,6 @@ class _ChatScreenState extends State<ChatScreen> {
                             : ChatBubbleFrame(
                           verified: isMe ? _meVerified : _otherVerified,
                           styleId: isMe ? _meStyle : _otherStyle,
-                          senderTier: isMe ? _meTier : _otherTier,
                                                     fresh: isFreshMessage(m['time'], _nowMs),
                           isMe: isMe,
                           child: Column(
@@ -1709,7 +1792,7 @@ class _ChatScreenState extends State<ChatScreen> {
           ),
           _blockBar(),
           _replyBar(),
-          TypingBubble(visible: _otherTyping),
+          ModernTypingBubble(visible: _otherTyping),
           FormatBar(format: _format, open: _formatOpen),
           // شريط الكتابة العائم فوق الخلفية
           SafeArea(

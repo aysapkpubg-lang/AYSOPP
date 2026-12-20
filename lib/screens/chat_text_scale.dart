@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:firebase_database/firebase_database.dart';
+import '../data/local_store.dart';
 import 'package:flutter/material.dart';
 
 /// حجم الخط داخل المحادثات والرسائل. يُحفظ لكل مستخدم في user_ui_prefs/<uid>/chat_text_scale
@@ -27,7 +28,7 @@ class ChatTextScale {
     _sub?.cancel();
     _sub = FirebaseDatabase.instance
         .ref('user_ui_prefs/$uid/chat_text_scale')
-        .onValue
+        .onSaved
         .listen((e) {
       final v = e.snapshot.value;
       scale.value = v is num ? v.toDouble().clamp(min, max) : 1.0;

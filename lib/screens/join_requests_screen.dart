@@ -1,5 +1,6 @@
 import 'package:firebase_core/firebase_core.dart';
 import 'package:firebase_database/firebase_database.dart';
+import '../data/local_store.dart';
 import 'package:flutter/material.dart';
 import 'groups.dart';
 import 'profile_widgets.dart';
@@ -21,7 +22,7 @@ class JoinRequestsScreen extends StatelessWidget {
       child: Scaffold(
         appBar: AppBar(title: const Text('طلبات الانضمام')),
         body: StreamBuilder<DatabaseEvent>(
-          stream: ref.onValue,
+          stream: ref.onSaved,
           builder: (context, snap) {
             if (!snap.hasData) {
               return const Center(child: CircularProgressIndicator());

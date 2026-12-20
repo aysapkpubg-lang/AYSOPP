@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_database/firebase_database.dart';
+import '../data/local_store.dart';
 import 'package:flutter/material.dart';
 import 'motion.dart';
 import 'package:flutter/services.dart';
@@ -70,7 +71,7 @@ class _SavedMessagesScreenState extends State<SavedMessagesScreen> {
   @override
   void initState() {
     super.initState();
-    _sub = savedRefFor(_uid).onValue.listen((e) {
+    _sub = savedRefFor(_uid).onSaved.listen((e) {
       final v = e.snapshot.value;
       final out = <Map<String, dynamic>>[];
       if (v is Map) {

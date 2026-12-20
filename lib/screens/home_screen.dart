@@ -1,7 +1,7 @@
-import 'package:firebase_auth/firebase_auth.dart';
-import 'dart:async';
-import 'package:firebase_database/firebase_database.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter_bloc/flutter_bloc.dart';
+import '../blocs/home/home_cubit.dart';
+import '../blocs/home/home_state.dart';
 import 'motion.dart';
 import 'presence.dart';
 import 'skeleton.dart';
@@ -28,15 +28,29 @@ import 'pm_home.dart';
 import '../services/update_service.dart';
 import 'package:url_launcher/url_launcher.dart';
 
-class HomeScreen extends StatefulWidget {
+class HomeScreen extends StatelessWidget {
   const HomeScreen({super.key});
 
   @override
-  State<HomeScreen> createState() => _HomeScreenState();
+  Widget build(BuildContext context) {
+    return BlocProvider(
+      create: (_) => HomeCubit(),
+      child: const _HomeView(),
+    );
+  }
 }
 
-class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
-  final String myUid = FirebaseAuth.instance.currentUser!.uid;
+class _HomeView extends StatefulWidget {
+  const _HomeView();
+
+  @override
+  State<_HomeView> createState() => _HomeViewState();
+}
+
+class _HomeViewState extends State<_HomeView> with WidgetsBindingObserver {
+  HomeCubit get _cubit => context.read<HomeCubit>();
+  HomeState get _s => _cubit.state;
+  String get myUid => _cubit.myUid;
 
   // تبويبات التصنيف: 0 الكل، 1 غير المقروءة، 2 الخاصة، 3 المجموعات
   static const List<String> _tabLabels = [
@@ -45,86 +59,15 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     'الخاصة',
     'المجموعات',
   ];
-  int _tab = 0;
-
-  late final Stream<DatabaseEvent> _chatsStream =
-      FirebaseDatabase.instance.ref('user_chats/$myUid').onValue;
-  // تثبيت الأدمن (لكل المستخدمين)
-  late final Stream<DatabaseEvent> _pinnedStream =
-      FirebaseDatabase.instance.ref('pinned_groups').onValue;
-  // تثبيت شخصي للجروبات والدردشات (لي فقط)
-  late final Stream<DatabaseEvent> _myPinsStream =
-      FirebaseDatabase.instance.ref('user_pins/$myUid').onValue;
-  late final Stream<DatabaseEvent> _myChatPinsStream =
-      FirebaseDatabase.instance.ref('user_chat_pins/$myUid').onValue;
-  late final Stream<DatabaseEvent> _myGroupsStream =
-      FirebaseDatabase.instance.ref('user_groups/$myUid').onValue;
-  // المحادثة المؤرشفة (إعداد شخصي)
-  Set<String> _archivedIds = {};
-  StreamSubscription<DatabaseEvent>? _prefsSub;
-  // مسودات المحادثات والجروبات: معرّف ← النص (تظهر في القائمة)
-  Map<String, String> _drafts = {};
-  StreamSubscription<DatabaseEvent>? _draftsSub;
-  // طلبات المراسلة الواردة: محادثات أصحابها تُخفى من القائمة حتى القبول
-  Set<String> _requestFrom = {};
-  StreamSubscription<List<Map<String, dynamic>>>? _requestsSub;
-
-  // شريط التحديث: يظهر عند وجود إصدار أحدث (التحديث الإجباري يعرضه النافذة نفسها)
-  UpdateInfo? _update;
-  bool _updateHidden = false;
 
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
-    UpdateService.check().then((info) {
-      if (mounted) setState(() => _update = info);
-    });
-    _draftsSub = draftsRefFor(myUid).onValue.listen((e) {
-      if (mounted) setState(() => _drafts = draftsFrom(e.snapshot.value));
-    }, onError: (_) {});
-    _prefsSub = FirebaseDatabase.instance
-        .ref('user_chat_prefs/$myUid')
-        .onValue
-        .listen((e) {
-      final v = e.snapshot.value;
-      final ids = <String>{};
-      if (v is Map) {
-        v.forEach((k, val) {
-          if (val is Map && val['archived'] == true) ids.add('$k');
-        });
-      }
-      if (mounted) setState(() => _archivedIds = ids);
-    });
-    _requestsSub = watchIncomingRequests().listen((list) {
-      if (mounted) {
-        setState(() => _requestFrom =
-            list.map((r) => '${r['senderUid']}').toSet());
-      }
-    }, onError: (_) {});
-    ContactAliases.load();
-    Presence.start();
-    Push.register();
-    // حفظ قوائم الرئيسية محلياً لتظهر فوراً
-    for (final p in [
-      'user_groups/$myUid',
-      'user_pins/$myUid',
-      'user_chat_pins/$myUid',
-      'pinned_groups',
-    ]) {
-      FirebaseDatabase.instance.ref(p).keepSynced(true);
-    }
-    // حذف الرسائل المنتهية عند فتح التطبيق
-    MessageCleanup.run();
-    // إصلاح فهرس أرقام جروباتي القديمة حتى تظهر بالبحث
-    healOwnedGroupCodes();
   }
 
   @override
   void dispose() {
-    _prefsSub?.cancel();
-    _draftsSub?.cancel();
-    _requestsSub?.cancel();
     WidgetsBinding.instance.removeObserver(this);
     super.dispose();
   }
@@ -149,7 +92,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   // البطاقة العلوية لطلبات المراسلة: تظهر فقط عند وجود طلبات
   Widget _requestsBanner() {
     final cs = Theme.of(context).colorScheme;
-    final count = _requestFrom.length;
+    final count = _s.requestFrom.length;
     return Padding(
       padding: const EdgeInsets.fromLTRB(12, 10, 12, 4),
       child: Material(
@@ -241,7 +184,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     void failed(Object e) => messenger.showSnackBar(
         const SnackBar(content: Text('تعذرت العملية، حاول مرة أخرى')));
     // دون انتظار رد السيرفر: القائمة تتحدث محلياً فوراً حتى بلا اتصال
-    setChatPref(chatId, archived: !archived).catchError(failed);
+    _cubit.setArchived(chatId, !archived).catchError(failed);
     messenger
       ..hideCurrentSnackBar()
       ..showSnackBar(SnackBar(
@@ -258,7 +201,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
 
   // سطر دردشة خاصة: سحب للأرشفة والحذف، وضغطة مطوّلة لبقية الخيارات
   Widget _chatTile(String chatId, String uid, [Object? updatedAt]) {
-    final archived = _archivedIds.contains(chatId);
+    final archived = _s.archivedIds.contains(chatId);
     return SwipeActionsTile(
       key: ValueKey('swipe$chatId'),
       archived: archived,
@@ -341,8 +284,8 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                     Text('  ·  ', style: TextStyle(fontSize: 12.5, color: hint)),
                   ],
                   Flexible(
-                    child: _drafts[chatId]?.trim().isNotEmpty == true
-                        ? draftLine(_drafts[chatId]!)
+                    child: _s.drafts[chatId]?.trim().isNotEmpty == true
+                        ? draftLine(_s.drafts[chatId]!)
                         : Text(
                       presenceText(pres),
                       maxLines: 1,
@@ -400,7 +343,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         itemCount: _tabLabels.length,
         separatorBuilder: (_, __) => const SizedBox(width: 8),
         itemBuilder: (context, i) {
-          final selected = _tab == i;
+          final selected = _s.tab == i;
           final fg = selected ? scheme.onPrimary : hint;
           return AnimatedContainer(
             duration: const Duration(milliseconds: 220),
@@ -413,7 +356,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
               color: Colors.transparent,
               child: InkWell(
                 borderRadius: BorderRadius.circular(14),
-                onTap: () => setState(() => _tab = i),
+                onTap: () => _cubit.selectTab(i),
                 child: Padding(
                   padding: const EdgeInsets.symmetric(horizontal: 14),
                   child: Row(
@@ -499,75 +442,40 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
 
   // الترتيب: مثبّت من الإدارة، ثم مثبّتاتي (جروبات ودردشات)، ثم جروباتي، ثم المحادثات
   Widget _body() {
-    return StreamBuilder<DatabaseEvent>(
-      stream: _pinnedStream,
-      builder: (context, pinnedSnap) => StreamBuilder<DatabaseEvent>(
-        stream: _myPinsStream,
-        builder: (context, myPinsSnap) => StreamBuilder<DatabaseEvent>(
-          stream: _myChatPinsStream,
-          builder: (context, myChatPinsSnap) => StreamBuilder<DatabaseEvent>(
-            stream: _myGroupsStream,
-            builder: (context, mineSnap) => StreamBuilder<DatabaseEvent>(
-              stream: _chatsStream,
-              builder: (context, chatsSnap) {
-                if (!chatsSnap.hasData) {
-                  return const SkeletonList();
-                }
+    final s = _s;
+    final all = s.chats;
+    if (all == null) return const SkeletonList();
 
-                List<String> ids(Object? v) => v is Map
-                    ? (v.keys.map((k) => k as String).toList()..sort())
-                    : <String>[];
+    final adminPinned = s.adminPinned;
+    final mineIds = s.myGroups;
 
-                final adminPinned = ids(pinnedSnap.data?.snapshot.value);
-                final mineIds = ids(mineSnap.data?.snapshot.value);
+    // التثبيت الشخصي للجروبات يظهر فقط للجروبات التي أنا عضو فيها
+    final groupPins = s.myPins
+        .where((g) => mineIds.contains(g) && !adminPinned.contains(g))
+        .toList();
+    final mine = mineIds
+        .where((g) => !adminPinned.contains(g) && !groupPins.contains(g))
+        .toList();
 
-                // التثبيت الشخصي للجروبات يظهر فقط للجروبات التي أنا عضو فيها
-                final groupPins = ids(myPinsSnap.data?.snapshot.value)
-                    .where((g) =>
-                        mineIds.contains(g) && !adminPinned.contains(g))
-                    .toList();
-                final mine = mineIds
-                    .where((g) =>
-                        !adminPinned.contains(g) && !groupPins.contains(g))
-                    .toList();
+    // محادثات أصحاب طلبات المراسلة تُخفى حتى القبول
+    final entries = all
+        .where((e) => !s.requestFrom.contains('${e.value['with']}'))
+        .toList();
 
-                // الدردشات الخاصة (المفتاح = معرّف الدردشة)
-                final raw = chatsSnap.data!.snapshot.value;
-                final entries = raw is Map
-                    ? raw.entries
-                        .where((e) =>
-                            e.value is Map &&
-                            (e.value as Map)['with'] != null &&
-                            !_requestFrom
-                                .contains((e.value as Map)['with'].toString()))
-                        .map((e) => MapEntry(
-                              e.key as String,
-                              Map<String, dynamic>.from(e.value as Map),
-                            ))
-                        .toList()
-                    : <MapEntry<String, Map<String, dynamic>>>[];
-                entries.sort((a, b) =>
-                    ((b.value['updatedAt'] ?? 0) as int)
-                        .compareTo((a.value['updatedAt'] ?? 0) as int));
+    final chatPinIds = s.chatPins.toSet();
+    final archivedChats =
+        entries.where((e) => s.archivedIds.contains(e.key)).toList();
+    final pinnedChats = entries
+        .where((e) =>
+            chatPinIds.contains(e.key) && !s.archivedIds.contains(e.key))
+        .toList();
+    final chats = entries
+        .where((e) =>
+            !chatPinIds.contains(e.key) && !s.archivedIds.contains(e.key))
+        .toList();
 
-                final chatPinIds =
-                    ids(myChatPinsSnap.data?.snapshot.value).toSet();
-                final archivedChats = entries
-                    .where((e) => _archivedIds.contains(e.key))
-                    .toList();
-                final pinnedChats = entries
-                    .where((e) =>
-                        chatPinIds.contains(e.key) &&
-                        !_archivedIds.contains(e.key))
-                    .toList();
-                final chats = entries
-                    .where((e) =>
-                        !chatPinIds.contains(e.key) &&
-                        !_archivedIds.contains(e.key))
-                    .toList();
-
-                // العدّادات تُقرأ من Unread.counts وتتحدث لحظياً مع وصول الرسائل
-                return ValueListenableBuilder<Map<String, int>>(
+    // العدّادات تُقرأ من Unread.counts وتتحدث لحظياً مع وصول الرسائل
+    return ValueListenableBuilder<Map<String, int>>(
                   valueListenable: Unread.counts,
                   builder: (context, counts, _) {
                     bool unreadChat(String id) =>
@@ -575,7 +483,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                     bool unreadGroup(String g) =>
                         (counts['g:$g'] ?? 0) > 0;
 
-                    final tab = _tab;
+                    final tab = s.tab;
                     final isUnread = tab == 1;
                     final showGroups = tab != 2; // الخاصة لا تعرض الجروبات
                     final showChats = tab != 3; // المجموعات لا تعرض الدردشات
@@ -597,7 +505,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                           cArchived.where((e) => unreadChat(e.key)).toList();
                     }
 
-                    final nothingShown = (_requestFrom.isEmpty || !showChats) &&
+                    final nothingShown = (s.requestFrom.isEmpty || !showChats) &&
                         gAdmin.isEmpty &&
                         gPins.isEmpty &&
                         cPinned.isEmpty &&
@@ -681,7 +589,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                       content = ListView(
                         padding: const EdgeInsets.only(bottom: 96),
                         children: [
-                          if (showChats && _requestFrom.isNotEmpty)
+                          if (showChats && s.requestFrom.isNotEmpty)
                             _requestsBanner(),
                           if (gAdmin.isNotEmpty) ...[
                             _sectionTitle('مثبّت من الإدارة'),
@@ -734,12 +642,6 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                     );
                   },
                 );
-              },
-            ),
-          ),
-        ),
-      ),
-    );
   }
 
   // قسم الإشعارات: ثابت أعلى الشاشة فوق الجروبات وكل شيء، ولا يمكن حذفه ولا إخفاؤه
@@ -834,8 +736,8 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
 
   // شريط التحديث: يظهر فوق الإشعارات عند وجود إصدار أحدث
   Widget _updateBar() {
-    final info = _update;
-    if (info == null || _updateHidden) {
+    final info = _s.update;
+    if (info == null || _s.updateHidden) {
       return const SizedBox.shrink();
     }
     return Padding(
@@ -875,7 +777,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                   tooltip: 'إخفاء',
                   visualDensity: VisualDensity.compact,
                   icon: const Icon(Icons.close_rounded, color: Colors.white70),
-                  onPressed: () => setState(() => _updateHidden = true),
+                  onPressed: () => _cubit.hideUpdate(),
                 ),
               ],
             ),
@@ -928,7 +830,9 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       builder: (context, mode, _) =>
           mode == 'chat_pm' && AppSettings.chatPmEnabled
               ? const PmHomeView()
-              : _buildScaffold(),
+              : BlocBuilder<HomeCubit, HomeState>(
+                  builder: (context, _) => _buildScaffold(),
+                ),
     );
   }
 

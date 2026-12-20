@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_database/firebase_database.dart';
+import '../data/local_store.dart';
 import 'package:flutter/material.dart';
 
 import 'group_categories.dart';
@@ -65,7 +66,7 @@ class _ExploreGroupsScreenState extends State<ExploreGroupsScreen> {
   @override
   void initState() {
     super.initState();
-    _publicSub = _db.ref('public_groups').onValue.listen((e) {
+    _publicSub = _db.ref('public_groups').onSaved.listen((e) {
       if (!mounted) return;
       final list = _asMap(e.snapshot.value)
           .entries
@@ -80,7 +81,7 @@ class _ExploreGroupsScreenState extends State<ExploreGroupsScreen> {
     }, onError: (_) {
       if (mounted) setState(() => _failed = true);
     });
-    _joinedSub = _db.ref('user_groups/$_myUid').onValue.listen((e) {
+    _joinedSub = _db.ref('user_groups/$_myUid').onSaved.listen((e) {
       if (!mounted) return;
       setState(() => _joined = _asMap(e.snapshot.value).keys.toSet());
     }, onError: (_) {});
@@ -254,7 +255,7 @@ class _MemberCount extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return StreamBuilder<DatabaseEvent>(
-      stream: FirebaseDatabase.instance.ref('group_members/$gid').onValue,
+      stream: FirebaseDatabase.instance.ref('group_members/$gid').onSaved,
       builder: (context, snap) {
         final n = snap.data == null
             ? null

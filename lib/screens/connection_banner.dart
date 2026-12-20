@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:firebase_database/firebase_database.dart';
 import 'package:flutter/material.dart';
+import 'package:http/http.dart' as http;
 
 /// حالة الاتصال بقاعدة البيانات. يعتمد على .info/connected الذي توفره Firebase
 /// نفسها، فلا يحتاج مكتبة إضافية. ويعكس قدرة التطبيق على الوصول إلى الخادم.
@@ -11,12 +12,62 @@ class ConnectionStatus {
   static final ValueNotifier<bool> connected = ValueNotifier<bool>(true);
   static StreamSubscription<DatabaseEvent>? _sub;
 
+  // الاتصال بالإنترنت = قاعدة البيانات متصلة، أو الإنترنت نفسه يعمل بفحص مباشر.
+  // أحياناً تتأخر قاعدة البيانات في إعادة الاتصال رغم عمل الإنترنت، فلا نعرض الانقطاع.
+  static bool _dbConnected = true;
+  static bool _netReachable = true;
+  static Timer? _probe;
+  static DateTime _lastNudge = DateTime.fromMillisecondsSinceEpoch(0);
+
+  static void _update() {
+    connected.value = _dbConnected || _netReachable;
+  }
+
   static void start() {
     _sub?.cancel();
     _sub = FirebaseDatabase.instance.ref('.info/connected').onValue.listen(
-      (e) => connected.value = e.snapshot.value == true,
+      (e) {
+        _dbConnected = e.snapshot.value == true;
+        if (_dbConnected) {
+          _netReachable = true;
+          _probe?.cancel();
+          _probe = null;
+        } else {
+          _startProbe();
+        }
+        _update();
+      },
       onError: (_) {},
     );
+  }
+
+  static void _startProbe() {
+    if (_probe != null) return;
+    _probe = Timer.periodic(const Duration(seconds: 3), (_) async {
+      final ok = await _probeNet();
+      if (ok != _netReachable) {
+        _netReachable = ok;
+        _update();
+      }
+      // الإنترنت يعمل والقاعدة متأخرة: نطلب إعادة الاتصال تلقائياً كل 10 ثوانٍ
+      if (ok && !_dbConnected &&
+          DateTime.now().difference(_lastNudge) > const Duration(seconds: 10)) {
+        _lastNudge = DateTime.now();
+        FirebaseDatabase.instance.goOffline();
+        FirebaseDatabase.instance.goOnline();
+      }
+    });
+  }
+
+  static Future<bool> _probeNet() async {
+    try {
+      final r = await http
+          .get(Uri.parse('https://www.gstatic.com/generate_204'))
+          .timeout(const Duration(seconds: 4));
+      return r.statusCode == 204 || r.statusCode == 200;
+    } catch (_) {
+      return false;
+    }
   }
 
   /// إغلاق الاتصال ثم فتحه من جديد لإجبار المحاولة الآن
@@ -114,6 +165,7 @@ class _ConnectionBannerState extends State<ConnectionBanner> {
     // عاد الاتصال: إن كان الشريط ظاهراً بحالة الانقطاع نعرض رسالة الاستعادة قليلاً
     _graceTimer?.cancel();
     _retryingTimer?.cancel();
+    // عاد الاتصال: إن كان الشريط ظاهراً بحالة الانقطاع نعرض رسالة الاستعادة قليلاً
     if (_offlineVisible) {
       setState(() {
         _offlineVisible = false;

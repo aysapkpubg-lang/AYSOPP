@@ -10,10 +10,22 @@ import 'package:image_picker/image_picker.dart';
 const int kMaxAvatarChars = 100000;
 
 /// يحوّل نص Base64 إلى صورة قابلة للعرض، أو null إن لم توجد صورة
+// ذاكرة مؤقتة للصور المفكوكة، حتى لا تُفكّ الصورة نفسها في كل بناء للشاشة
+const int _kAvatarCacheMax = 100;
+final Map<String, MemoryImage> _avatarCache = <String, MemoryImage>{};
+
 ImageProvider? avatarProvider(String? b64) {
   if (b64 == null || b64.isEmpty) return null;
+  final cached = _avatarCache[b64];
+  if (cached != null) return cached;
   try {
-    return MemoryImage(base64Decode(b64));
+    final provider = MemoryImage(base64Decode(b64));
+    // إزالة أقدم عنصر عند تجاوز الحد (Map تحفظ ترتيب الإدخال)
+    if (_avatarCache.length >= _kAvatarCacheMax) {
+      _avatarCache.remove(_avatarCache.keys.first);
+    }
+    _avatarCache[b64] = provider;
+    return provider;
   } catch (_) {
     return null;
   }

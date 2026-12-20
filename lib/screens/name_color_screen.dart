@@ -1,5 +1,6 @@
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_database/firebase_database.dart';
+import '../data/local_store.dart';
 import 'package:flutter/material.dart';
 import 'name_colors.dart';
 
@@ -18,12 +19,12 @@ class NameColorScreen extends StatelessWidget {
       child: Scaffold(
         appBar: AppBar(title: const Text('لون الاسم')),
         body: StreamBuilder<DatabaseEvent>(
-          stream: colorRef.onValue,
+          stream: colorRef.onSaved,
           builder: (context, cSnap) {
             final active = cSnap.data?.snapshot.value as String?;
 
             return StreamBuilder<DatabaseEvent>(
-              stream: grantsRef.onValue,
+              stream: grantsRef.onSaved,
               builder: (context, gSnap) {
                 // الألوان الممنوحة من المشرف لهذا الحساب
                 final granted = <String>{};

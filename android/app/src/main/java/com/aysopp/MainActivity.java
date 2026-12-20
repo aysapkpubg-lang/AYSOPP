@@ -96,7 +96,25 @@ public class MainActivity extends FlutterActivity {
 
   @Override
   protected void onCreate(Bundle savedInstanceState) {
+    // أداة تشخيص مؤقتة: تبدأ قبل super حتى تلتقط أعطال الإقلاع وتسجيل الإضافات
+    CrashLogger.install(this);
+    crashReport = CrashLogger.read(this);
     super.onCreate(savedInstanceState);
+    if (crashReport != null) {
+      // نعرض التقرير بواجهة أندرويد مباشرة، والفتح التالي يعود طبيعياً
+      android.widget.TextView text = new android.widget.TextView(this);
+      text.setText(crashReport);
+      text.setTextIsSelectable(true);
+      text.setTextSize(12);
+      text.setTextColor(0xFF000000);
+      text.setPadding(32, 96, 32, 96);
+      android.widget.ScrollView scroll = new android.widget.ScrollView(this);
+      scroll.setBackgroundColor(0xFFFFFFFF);
+      scroll.addView(text);
+      setContentView(scroll);
+      CrashLogger.clear(this);
+      return;
+    }
     // نقرأ المشاركة فقط عند الفتح الأول، لا عند إعادة إنشاء النشاط حتى لا تتكرر
     if (savedInstanceState == null) {
       pendingShare = readSharedText(getIntent());
@@ -115,6 +133,7 @@ public class MainActivity extends FlutterActivity {
   }
 
   private VoiceChannel voice;
+  private String crashReport;
 
   @Override
   protected void onStop() {
@@ -124,7 +143,92 @@ public class MainActivity extends FlutterActivity {
 
   @Override
   public void configureFlutterEngine(@NonNull FlutterEngine flutterEngine) {
+    // عند عرض تقرير الإغلاق لا نشغّل الإضافات حتى لا يتكرر العطل
+    if (crashReport != null) return;
     super.configureFlutterEngine(flutterEngine);
+
+    // تسجيل الإضافات مباشرة، لأن التسجيل التلقائي قد يفشل بصمت (المكرر يتم تجاهله)
+    String pluginError = null;
+    try {
+      io.flutter.plugins.GeneratedPluginRegistrant.registerWith(flutterEngine);
+    } catch (Throwable t) {
+      pluginError = android.util.Log.getStackTraceString(t);
+    }
+    // CodeAssist يعيد توليد GeneratedPluginRegistrant بدون هذه الإضافات الخمس، فنسجلها هنا.
+    // المسجلة مسبقاً يتجاهلها المحرك. كل واحدة منفصلة حتى لا يوقف فشلها الباقي.
+    try {
+      flutterEngine.getPlugins().add(new io.flutter.plugins.firebase.core.FlutterFirebaseCorePlugin());
+    } catch (Throwable t) {
+      pluginError = android.util.Log.getStackTraceString(t);
+    }
+    try {
+      flutterEngine.getPlugins().add(
+          new io.flutter.plugins.flutter_plugin_android_lifecycle.FlutterAndroidLifecyclePlugin());
+    } catch (Throwable t) {
+      pluginError = android.util.Log.getStackTraceString(t);
+    }
+    try {
+      flutterEngine.getPlugins().add(new dev.fluttercommunity.plus.packageinfo.PackageInfoPlugin());
+    } catch (Throwable t) {
+      pluginError = android.util.Log.getStackTraceString(t);
+    }
+    try {
+      flutterEngine.getPlugins().add(new io.flutter.plugins.urllauncher.UrlLauncherPlugin());
+    } catch (Throwable t) {
+      pluginError = android.util.Log.getStackTraceString(t);
+    }
+    try {
+      flutterEngine.getPlugins().add(new io.flutter.plugins.videoplayer.VideoPlayerPlugin());
+    } catch (Throwable t) {
+      pluginError = android.util.Log.getStackTraceString(t);
+    }
+
+    // تشخيص مؤقت: هل سُجلت firebase_core فعلاً؟ (رقم 2 يميّز هذه النسخة عن الأقدم)
+    String coreState;
+    try {
+      coreState = String.valueOf(flutterEngine.getPlugins().has(
+          io.flutter.plugins.firebase.core.FlutterFirebaseCorePlugin.class));
+    } catch (Throwable t) {
+      coreState = t.toString();
+    }
+    final String pluginReport = "تشخيص 2 - firebase_core: " + coreState
+        + (pluginError == null ? "" : "\n" + pluginError);
+
+    // دخول جوجل الخاص بميفو: يمرَّر تطبيق 'mivo' صراحةً حتى لا يذهب الطلب إلى مشروع الدردشات
+    new MethodChannel(flutterEngine.getDartExecutor().getBinaryMessenger(), "aysopp/mivo_google")
+        .setMethodCallHandler((call, result) -> {
+          if (!"signIn".equals(call.method)) {
+            result.notImplemented();
+            return;
+          }
+          try {
+            com.google.firebase.auth.FirebaseAuth auth =
+                com.google.firebase.auth.FirebaseAuth.getInstance(
+                    com.google.firebase.FirebaseApp.getInstance("mivo"));
+            com.google.android.gms.tasks.Task<com.google.firebase.auth.AuthResult> task =
+                auth.getPendingAuthResult();
+            if (task == null) {
+              com.google.firebase.auth.OAuthProvider.Builder provider =
+                  com.google.firebase.auth.OAuthProvider.newBuilder("google.com", auth);
+              provider.setScopes(java.util.Collections.singletonList("email"));
+              provider.addCustomParameter("prompt", "select_account");
+              task = auth.startActivityForSignInWithProvider(this, provider.build());
+            }
+            task.addOnSuccessListener(r -> result.success(true))
+                .addOnFailureListener(e -> {
+                  String code = "unknown";
+                  if (e instanceof com.google.firebase.auth.FirebaseAuthException) {
+                    code = ((com.google.firebase.auth.FirebaseAuthException) e).getErrorCode()
+                        .replaceFirst("^ERROR_", "")
+                        .toLowerCase(java.util.Locale.ROOT)
+                        .replace('_', '-');
+                  }
+                  result.error(code, e.getMessage(), null);
+                });
+          } catch (Exception e) {
+            result.error("unknown", String.valueOf(e.getMessage()), null);
+          }
+        });
 
     // قناة الرسائل الصوتية
     voice = new VoiceChannel(this, flutterEngine.getDartExecutor().getBinaryMessenger());
@@ -222,6 +326,25 @@ public class MainActivity extends FlutterActivity {
             result.success(readSigningFingerprints());
           } catch (Exception e) {
             result.error("no_signature", String.valueOf(e.getMessage()), null);
+          }
+        });
+
+    // أداة تشخيص مؤقتة: قراءة تقرير آخر إغلاق ثم مسحه
+    new MethodChannel(flutterEngine.getDartExecutor().getBinaryMessenger(), "aysopp/crash")
+        .setMethodCallHandler((call, result) -> {
+          switch (call.method) {
+            case "plugins":
+              result.success(pluginReport);
+              break;
+            case "read":
+              result.success(CrashLogger.read(this));
+              break;
+            case "clear":
+              CrashLogger.clear(this);
+              result.success(true);
+              break;
+            default:
+              result.notImplemented();
           }
         });
 

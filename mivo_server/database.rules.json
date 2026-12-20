@@ -1,0 +1,178 @@
+{
+  "rules": {
+    "mivo_admins": {
+      ".read": "auth != null && root.child('mivo_admins/' + auth.uid).exists()",
+      "$uid": {
+        ".write": false
+      }
+    },
+    "mivo_users": {
+      "$uid": {
+        ".read": "auth != null && auth.uid === $uid",
+        ".write": "auth != null && auth.uid === $uid",
+        "name": {
+          ".validate": "newData.isString() && newData.val().length >= 1 && newData.val().length <= 20 && (!data.exists() || newData.val() === data.val() || (newData.parent().child('lastNameChangeAt').val() === now && (!data.child('lastNameChangeAt').exists() || now - data.child('lastNameChangeAt').val() >= 432000000)))"
+        },
+        "username": {
+          ".validate": "newData.isString() && newData.val().matches(/^[A-Za-z0-9_]{3,20}$/) && (!data.exists() || newData.val() === data.val() || (newData.parent().child('lastUsernameChangeAt').val() === now && (!data.child('lastUsernameChangeAt').exists() || now - data.child('lastUsernameChangeAt').val() >= 1209600000)))"
+        },
+        "lastNameChangeAt": {
+          ".validate": "newData.isNumber()"
+        },
+        "lastUsernameChangeAt": {
+          ".validate": "newData.isNumber()"
+        },
+        "avatarKey": {
+          ".validate": "newData.isString() && newData.val() === 'mivo/avatars/' + $uid + '.jpg'"
+        },
+        "avatarUpdatedAt": {
+          ".validate": "newData.isNumber()"
+        },
+        "email": {
+          ".validate": "newData.isString() && newData.val().length <= 254"
+        },
+        "createdAt": {
+          ".validate": "newData.isNumber()"
+        },
+        "$other": {
+          ".validate": false
+        }
+      }
+    },
+    "mivo_public_users": {
+      "$uid": {
+        ".read": "auth != null",
+        ".write": "auth != null && auth.uid === $uid",
+        "name": {
+          ".validate": "newData.isString() && newData.val().length >= 1 && newData.val().length <= 20"
+        },
+        "username": {
+          ".validate": "newData.isString() && newData.val().matches(/^[A-Za-z0-9_]{3,20}$/)"
+        },
+        "avatarKey": {
+          ".validate": "newData.isString() && newData.val() === 'mivo/avatars/' + $uid + '.jpg'"
+        },
+        "avatarUpdatedAt": {
+          ".validate": "newData.isNumber()"
+        },
+        "$other": {
+          ".validate": false
+        }
+      }
+    },
+    "mivo_usernames": {
+      "$username": {
+        ".read": "auth != null",
+        ".write": "auth != null && ((newData.val() === auth.uid && (!data.exists() || data.val() === auth.uid)) || (!newData.exists() && data.val() === auth.uid))"
+      }
+    },
+    "mivo_videos": {
+      ".read": "auth != null",
+      "$videoId": {
+        ".write": "auth != null && (root.child('mivo_admins/' + auth.uid).exists() || (!newData.exists() ? data.child('ownerId').val() === auth.uid : (newData.child('ownerId').val() === auth.uid && (!data.exists() || data.child('ownerId').val() === auth.uid))))",
+        ".validate": "!newData.exists() || newData.hasChildren(['ownerId', 'title', 'videoKey', 'createdAt'])",
+        "ownerId": {
+          ".validate": "newData.isString() && newData.val().length >= 1 && newData.val().length <= 128"
+        },
+        "title": {
+          ".validate": "newData.isString() && newData.val().length >= 1 && newData.val().length <= 100"
+        },
+        "description": {
+          ".validate": "newData.isString() && newData.val().length <= 2000"
+        },
+        "hashtags": {
+          ".validate": "newData.hasChildren() || !newData.exists()"
+        },
+        "coverMs": {
+          ".validate": "newData.isNumber() && newData.val() >= 0"
+        },
+        "videoKey": {
+          ".validate": "newData.isString() && newData.val() === 'mivo/videos/' + newData.parent().child('ownerId').val() + '/' + $videoId + '.mp4'"
+        },
+        "createdAt": {
+          ".validate": "newData.isNumber()"
+        },
+        "$other": {
+          ".validate": false
+        }
+      }
+    },
+    "mivo_user_videos": {
+      "$uid": {
+        ".read": "auth != null",
+        ".write": "auth != null && auth.uid === $uid"
+      }
+    },
+    "mivo_views": {
+      "$videoId": {
+        ".read": "auth != null",
+        ".write": "auth != null",
+        ".validate": "newData.isNumber()"
+      }
+    },
+    "mivo_likes": {
+      "$videoId": {
+        ".read": "auth != null",
+        "$uid": {
+          ".write": "auth != null && auth.uid === $uid",
+          ".validate": "newData.isBoolean()"
+        }
+      }
+    },
+    "mivo_comments": {
+      "$videoId": {
+        ".read": "auth != null",
+        "$commentId": {
+          ".write": "auth != null && (root.child('mivo_admins/' + auth.uid).exists() || (newData.exists() ? newData.child('uid').val() === auth.uid : (data.child('uid').val() === auth.uid || root.child('mivo_videos/' + $videoId + '/ownerId').val() === auth.uid)))",
+          ".validate": "!newData.exists() || (newData.hasChildren(['uid', 'text', 'time']) && newData.child('text').isString() && newData.child('text').val().length >= 1 && newData.child('text').val().length <= 500 && newData.child('uid').isString() && newData.child('time').isNumber())"
+        }
+      }
+    },
+    "mivo_comment_likes": {
+      "$videoId": {
+        "$commentId": {
+          ".write": "auth != null && root.child('mivo_videos/' + $videoId + '/ownerId').val() === auth.uid",
+          ".read": "auth != null",
+          "$uid": {
+            ".write": "auth != null && auth.uid === $uid",
+            ".validate": "newData.isBoolean()"
+          }
+        }
+      }
+    },
+    "mivo_notifications": {
+      "$uid": {
+        ".read": "auth != null && auth.uid === $uid",
+        "$nid": {
+          ".write": "auth != null && (auth.uid === $uid || (newData.exists() ? newData.child('fromUid').val() === auth.uid : data.child('fromUid').val() === auth.uid))",
+          ".validate": "!newData.exists() || (newData.hasChildren(['type', 'fromUid', 'videoId', 'time']) && newData.child('fromUid').isString() && newData.child('fromUid').val() === auth.uid && newData.child('type').isString() && (newData.child('type').val() === 'like' || newData.child('type').val() === 'comment' || newData.child('type').val() === 'reply') && newData.child('videoId').isString() && newData.child('videoId').val().length <= 128 && newData.child('time').isNumber() && (!newData.child('text').exists() || (newData.child('text').isString() && newData.child('text').val().length <= 500)) && (!newData.child('commentId').exists() || (newData.child('commentId').isString() && newData.child('commentId').val().length <= 128)) && (!newData.child('read').exists() || newData.child('read').isBoolean()))"
+        }
+      }
+    },
+    "mivo_reports": {
+      ".read": "auth != null && root.child('mivo_admins/' + auth.uid).exists()",
+      "$reportId": {
+        ".write": "auth != null && (root.child('mivo_admins/' + auth.uid).exists() || (!data.exists() && newData.child('uid').val() === auth.uid))",
+        ".validate": "!newData.exists() || newData.hasChildren(['uid', 'targetType', 'targetId', 'createdAt'])",
+        "uid": {
+          ".validate": "newData.isString()"
+        },
+        "targetType": {
+          ".validate": "newData.isString() && (newData.val() === 'video' || newData.val() === 'comment' || newData.val() === 'user')"
+        },
+        "targetId": {
+          ".validate": "newData.isString() && newData.val().length >= 1 && newData.val().length <= 256"
+        },
+        "reason": {
+          ".validate": "newData.isString() && newData.val().length <= 500"
+        },
+        "createdAt": {
+          ".validate": "newData.isNumber()"
+        },
+        "$other": {
+          ".validate": false
+        }
+      }
+    }
+  }
+}

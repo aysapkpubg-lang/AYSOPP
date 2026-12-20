@@ -1,11 +1,12 @@
-import 'dart:async';
 import 'dart:convert';
 
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_database/firebase_database.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
-import 'auth_gate.dart';
+import '../blocs/verify_email/verify_email_cubit.dart';
+import 'system_gate.dart';
 import 'username.dart';
 
 const _pendingKey = 'pending_registration';
@@ -47,39 +48,27 @@ Future<bool> completePendingRegistration(User user) async {
 }
 
 // شاشة تظهر بعد التسجيل حتى يتم تأكيد البريد الإلكتروني
-class VerifyEmailScreen extends StatefulWidget {
+class VerifyEmailScreen extends StatelessWidget {
   const VerifyEmailScreen({super.key});
 
   @override
-  State<VerifyEmailScreen> createState() => _VerifyEmailScreenState();
+  Widget build(BuildContext context) {
+    return BlocProvider(
+      create: (_) => VerifyEmailCubit(),
+      child: const _VerifyEmailView(),
+    );
+  }
 }
 
-class _VerifyEmailScreenState extends State<VerifyEmailScreen> {
+class _VerifyEmailView extends StatelessWidget {
+  const _VerifyEmailView();
+
   static const _bgTop = Color(0xFF071C33);
   static const _bgBottom = Color(0xFF0D3560);
   static const _accent = Color(0xFF2F7FD1);
   static const _accentDark = Color(0xFF1E5A99);
 
-  Timer? _poll;
-  Timer? _cooldown;
-  int _cooldownLeft = 0;
-  bool _checking = false;
-  bool _done = false;
-
-  @override
-  void initState() {
-    super.initState();
-  }
-
-  @override
-  void dispose() {
-    _poll?.cancel();
-    _cooldown?.cancel();
-    super.dispose();
-  }
-
-  void _showMessage(String message) {
-    if (!mounted) return;
+  void _showMessage(BuildContext context, String message) {
     ScaffoldMessenger.of(context)
       ..hideCurrentSnackBar()
       ..showSnackBar(SnackBar(
@@ -89,73 +78,9 @@ class _VerifyEmailScreenState extends State<VerifyEmailScreen> {
       ));
   }
 
-  Future<void> _check({bool manual = false}) async {
-    if (_checking || _done) return;
-    if (FirebaseAuth.instance.currentUser == null) return;
-    _checking = true;
-    if (mounted) setState(() {});
-    try {
-      await FirebaseAuth.instance.currentUser!.reload();
-      final user = FirebaseAuth.instance.currentUser;
-      if (user == null || !user.emailVerified) {
-        if (manual) {
-          _showMessage('لم يتم تأكيد البريد بعد. افتح الرابط المرسل إليك ثم حاول مجدداً');
-        }
-        return;
-      }
-
-      // الإكمال (حجز الاسم والملف) يتم في AuthGate قبل فتح التطبيق
-      _done = true;
-      _poll?.cancel();
-      if (!mounted) return;
-      Navigator.of(context).pushAndRemoveUntil(
-        MaterialPageRoute(builder: (_) => const AuthGate()),
-        (_) => false,
-      );
-    } catch (e) {
-      if (manual) _showMessage('تعذر التحقق الآن: $e');
-    } finally {
-      _checking = false;
-      if (mounted) setState(() {});
-    }
-  }
-
-  Future<void> _resend() async {
-    if (_cooldownLeft > 0) return;
-    final user = FirebaseAuth.instance.currentUser;
-    if (user == null) return;
-    try {
-      await user.sendEmailVerification();
-    } on FirebaseAuthException catch (e) {
-      _showMessage(e.code == 'too-many-requests'
-          ? 'تم إرسال طلبات كثيرة، انتظر بضع دقائق ثم حاول مجدداً'
-          : 'تعذر إرسال الرابط (${e.code})');
-      return;
-    } catch (_) {
-      _showMessage('تعذر إرسال الرابط، تحقق من اتصال الإنترنت وحاول مجدداً');
-      return;
-    }
-    _showMessage('تم إرسال رابط التحقق إلى بريدك');
-    _cooldown?.cancel();
-    setState(() => _cooldownLeft = 60);
-    _cooldown = Timer.periodic(const Duration(seconds: 1), (t) {
-      if (!mounted) {
-        t.cancel();
-        return;
-      }
-      setState(() => _cooldownLeft--);
-      if (_cooldownLeft <= 0) t.cancel();
-    });
-  }
-
-  Future<void> _signOut() async {
-    _poll?.cancel();
-    await FirebaseAuth.instance.signOut();
-  }
-
-  Widget _primaryButton() {
+  Widget _primaryButton(BuildContext context, bool checking) {
     return Opacity(
-      opacity: _checking ? 0.85 : 1,
+      opacity: checking ? 0.85 : 1,
       child: Container(
         height: 54,
         decoration: BoxDecoration(
@@ -177,11 +102,13 @@ class _VerifyEmailScreenState extends State<VerifyEmailScreen> {
           color: Colors.transparent,
           child: InkWell(
             borderRadius: BorderRadius.circular(16),
-            onTap: _checking ? null : () => _check(manual: true),
+            onTap: checking
+                ? null
+                : () => context.read<VerifyEmailCubit>().check(),
             child: Center(
               child: AnimatedSwitcher(
                 duration: const Duration(milliseconds: 200),
-                child: _checking
+                child: checking
                     ? const SizedBox(
                         key: ValueKey('loading'),
                         width: 24,
@@ -210,6 +137,27 @@ class _VerifyEmailScreenState extends State<VerifyEmailScreen> {
 
   @override
   Widget build(BuildContext context) {
+    return BlocConsumer<VerifyEmailCubit, VerifyEmailState>(
+      listener: (context, state) {
+        // الإكمال (حجز الاسم والملف) يتم في AuthGate قبل فتح التطبيق
+        if (state.verified) {
+          Navigator.of(context).pushAndRemoveUntil(
+            MaterialPageRoute(builder: (_) => const SystemGate()),
+            (_) => false,
+          );
+        } else if (state.notice != null) {
+          _showMessage(context, state.notice!.message);
+        }
+      },
+      listenWhen: (previous, current) =>
+          previous.notice != current.notice ||
+          (!previous.verified && current.verified),
+      builder: _screen,
+    );
+  }
+
+  Widget _screen(BuildContext context, VerifyEmailState state) {
+    final cubit = context.read<VerifyEmailCubit>();
     final email = FirebaseAuth.instance.currentUser?.email ?? '';
     return Directionality(
       textDirection: TextDirection.rtl,
@@ -302,22 +250,26 @@ class _VerifyEmailScreenState extends State<VerifyEmailScreen> {
                           ),
                         ),
                         const SizedBox(height: 24),
-                        _primaryButton(),
+                        _primaryButton(context, state.checking),
                         const SizedBox(height: 8),
                         TextButton(
-                          onPressed: _cooldownLeft > 0 ? null : _resend,
+                          onPressed:
+                              state.cooldownLeft > 0 ? null : cubit.resend,
                           style: TextButton.styleFrom(
                             foregroundColor: const Color(0xFF7DB8F5),
                           ),
                           child: Text(
-                            _cooldownLeft > 0
-                                ? 'إعادة الإرسال بعد $_cooldownLeft ثانية'
+                            state.cooldownLeft > 0
+                                ? 'إعادة الإرسال بعد ${state.cooldownLeft} ثانية'
                                 : 'إعادة إرسال الرابط',
                             style: const TextStyle(fontSize: 13),
                           ),
                         ),
                         TextButton(
-                          onPressed: _signOut,
+                          onPressed: () {
+                            switchSystem(null);
+                            cubit.signOut();
+                          },
                           style: TextButton.styleFrom(
                             foregroundColor: Colors.white54,
                           ),

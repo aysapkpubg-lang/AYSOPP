@@ -2,6 +2,7 @@ import 'dart:math' as math;
 
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_database/firebase_database.dart';
+import '../data/local_store.dart';
 import 'package:flutter/material.dart';
 
 import 'snow_village_banner.dart';
@@ -12,27 +13,17 @@ import 'snow_village_banner.dart';
 class _BannerInfo {
   final String id;
   final String name;
-  // أقل مستوى باقة مطلوب، واسمها للرسالة عند القفل
-  final int minTier;
-  final String tierName;
 
   const _BannerInfo({
     required this.id,
     required this.name,
-    this.minTier = 1,
-    this.tierName = 'برونز',
   });
 }
 
 const List<_BannerInfo> _banners = [
   _BannerInfo(id: 'night_stars', name: 'ليل النجوم'),
   _BannerInfo(id: 'aurora', name: 'شفق قطبي'),
-  _BannerInfo(
-    id: 'snow_village',
-    name: 'قرية ثلجية',
-    minTier: 3,
-    tierName: 'بريميوم بلس',
-  ),
+  _BannerInfo(id: 'snow_village', name: 'قرية ثلجية'),
 ];
 
 /// يرسم البانر بحسب معرّفه. المعرّف غير المعروف يُرسم بتدرج كحلي هادئ.
@@ -184,77 +175,66 @@ class AccountBannersScreen extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final uid = FirebaseAuth.instance.currentUser!.uid;
-    final tierRef = FirebaseDatabase.instance.ref('users/$uid/tier');
     final bannerRef = FirebaseDatabase.instance.ref('user_banner/$uid');
+    final grantsRef = FirebaseDatabase.instance.ref('user_banner_grants/$uid');
 
     return Directionality(
       textDirection: TextDirection.rtl,
       child: Scaffold(
         appBar: AppBar(title: const Text('بانر الحساب')),
         body: StreamBuilder<DatabaseEvent>(
-          stream: tierRef.onValue,
-          builder: (context, tSnap) {
-            final tierValue = tSnap.data?.snapshot.value;
-            final tier = tierValue is num ? tierValue.toInt() : 0;
+          stream: bannerRef.onSaved,
+          builder: (context, bSnap) {
+            final active = bSnap.data?.snapshot.value as String?;
 
             return StreamBuilder<DatabaseEvent>(
-              stream: bannerRef.onValue,
-              builder: (context, bSnap) {
-                final active = bSnap.data?.snapshot.value as String?;
-
-                if (tier < 1) {
-                  return const Center(
-                    child: Padding(
-                      padding: EdgeInsets.all(32),
-                      child: Text(
-                        'بانر الحساب متاح لأصحاب الباقات فقط',
-                        textAlign: TextAlign.center,
-                        style: TextStyle(color: Colors.grey),
-                      ),
-                    ),
-                  );
+              stream: grantsRef.onSaved,
+              builder: (context, gSnap) {
+                // البانرات الممنوحة من المشرف لهذا الحساب
+                final granted = <String>{};
+                final gValue = gSnap.data?.snapshot.value;
+                if (gValue is Map) {
+                  gValue.forEach((k, v) {
+                    if (v == true) granted.add(k.toString());
+                  });
                 }
 
                 return ListView(
-                  padding: const EdgeInsets.all(16),
-                  children: [
-                    const Padding(
-                      padding: EdgeInsets.only(bottom: 12),
-                      child: Text(
-                        'اختر بانراً يظهر أعلى صفحتك الشخصية لكل من يزورها. '
-                        'يمكن تفعيل بانر واحد فقط.',
-                        style: TextStyle(color: Colors.grey),
-                      ),
+              padding: const EdgeInsets.all(16),
+              children: [
+                const Padding(
+                  padding: EdgeInsets.only(bottom: 12),
+                  child: Text(
+                    'اختر بانراً يظهر أعلى صفحتك الشخصية لكل من يزورها. '
+                    'يمكن تفعيل بانر واحد فقط.',
+                    style: TextStyle(color: Colors.grey),
+                  ),
+                ),
+                for (final b in _banners)
+                  _BannerCard(
+                    name: b.name,
+                    isActive: active == b.id,
+                    preview: LayoutBuilder(
+                      builder: (context, c) =>
+                          _preview(b.id, c.maxWidth, 96),
                     ),
-                    for (final b in _banners)
-                      _BannerCard(
-                        name: b.name,
+                    locked: !granted.contains(b.id),
+                    onTap: () {
+                      if (!granted.contains(b.id)) {
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          const SnackBar(content: Text('هذا البانر يمنحه المشرف فقط')),
+                        );
+                        return;
+                      }
+                      _previewBanner(
+                        context,
+                        b,
                         isActive: active == b.id,
-                        locked: tier < b.minTier,
-                        preview: LayoutBuilder(
-                          builder: (context, c) =>
-                              _preview(b.id, c.maxWidth, 96),
-                        ),
-                        onTap: () {
-                          if (tier < b.minTier) {
-                            ScaffoldMessenger.of(context).showSnackBar(
-                              SnackBar(
-                                content: Text(
-                                  'هذا البانر يتطلب باقة ${b.tierName} أو أعلى',
-                                ),
-                              ),
-                            );
-                            return;
-                          }
-                          _previewBanner(
-                            context,
-                            b,
-                            isActive: active == b.id,
-                            bannerRef: bannerRef,
-                          );
-                        },
-                      ),
-                  ],
+                        bannerRef: bannerRef,
+                      );
+                    },
+                  ),
+              ],
                 );
               },
             );

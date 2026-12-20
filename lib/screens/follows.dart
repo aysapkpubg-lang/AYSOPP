@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_database/firebase_database.dart';
+import '../data/local_store.dart';
 
 // نظام المتابعة
 // followers/الشخص/المتابِع = true   (من يتابع هذا الشخص)
@@ -32,7 +33,7 @@ Future<void> unfollowUser(String uid) {
 Stream<bool> watchIsFollowing(String uid) {
   return FirebaseDatabase.instance
       .ref('following/$_me/$uid')
-      .onValue
+      .onSaved
       .map((e) => e.snapshot.exists);
 }
 
@@ -45,7 +46,7 @@ int _countOf(DatabaseEvent e) {
 Stream<int> watchFollowersCount(String uid) {
   return FirebaseDatabase.instance
       .ref('followers/$uid')
-      .onValue
+      .onSaved
       .map(_countOf);
 }
 
@@ -53,7 +54,7 @@ Stream<int> watchFollowersCount(String uid) {
 Stream<int> watchFollowingCount(String uid) {
   return FirebaseDatabase.instance
       .ref('following/$uid')
-      .onValue
+      .onSaved
       .map(_countOf);
 }
 
@@ -82,11 +83,11 @@ Stream<int> watchFriendsCount(String uid) {
 
   c = StreamController<int>(
     onListen: () {
-      s1 = db.ref('followers/$uid').onValue.listen((e) {
+      s1 = db.ref('followers/$uid').onSaved.listen((e) {
         followers = keys(e);
         emit();
       }, onError: fail);
-      s2 = db.ref('following/$uid').onValue.listen((e) {
+      s2 = db.ref('following/$uid').onSaved.listen((e) {
         following = keys(e);
         emit();
       }, onError: fail);
@@ -115,11 +116,11 @@ Stream<bool> watchIsFriend(String uid) {
 
   c = StreamController<bool>(
     onListen: () {
-      s1 = db.ref('following/$_me/$uid').onValue.listen((e) {
+      s1 = db.ref('following/$_me/$uid').onSaved.listen((e) {
         iFollow = e.snapshot.exists;
         emit();
       }, onError: (_) {});
-      s2 = db.ref('following/$uid/$_me').onValue.listen((e) {
+      s2 = db.ref('following/$uid/$_me').onSaved.listen((e) {
         heFollows = e.snapshot.exists;
         emit();
       }, onError: (_) {});

@@ -1,12 +1,15 @@
 import 'package:firebase_auth/firebase_auth.dart';
-import 'package:firebase_database/firebase_database.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter_bloc/flutter_bloc.dart';
+import '../blocs/session/registration_cubit.dart';
+import '../blocs/session/session_cubit.dart';
 import 'account_manager.dart';
 import 'bans.dart';
 import 'complete_profile_screen.dart';
 import 'login_screen.dart';
 import 'main_screen.dart';
 import 'social_auth.dart';
+import 'system_gate.dart' show switchSystem;
 import 'verify_email_screen.dart';
 import 'welcome_splash.dart';
 
@@ -57,113 +60,83 @@ class _AuthGateState extends State<AuthGate> {
     });
   }
 
-  // نُبقي الاشتراك نفسه حتى لا تُعاد قراءة حالة الدخول عند كل إعادة بناء
-  late final Stream<User?> _authStream =
-      FirebaseAuth.instance.authStateChanges();
-
   @override
   Widget build(BuildContext context) {
-    return ValueListenableBuilder<bool>(
-      valueListenable: AccountManager.switching,
-      builder: (context, switching, _) => StreamBuilder<User?>(
-      stream: _authStream,
-      builder: (context, snapshot) {
-        final Widget screen;
-        if (switching) {
-          // أثناء تبديل الحساب نعرض شاشة انتقال حتى تُغلق شاشات الحساب السابق
-          screen = const AccountSwitchingScreen(key: ValueKey('switching'));
-        } else if (snapshot.connectionState == ConnectionState.waiting) {
-          screen = const WelcomeSplash(key: ValueKey('loading'));
-        } else if (snapshot.hasData && isAccountVerified(snapshot.data!)) {
-          // إكمال بيانات الحساب قبل فتح التطبيق، حتى لو أُغلق التطبيق أثناء التحقق
-          screen = _CompleteRegistration(
-            key: ValueKey('complete-${snapshot.data!.uid}'),
-            user: snapshot.data!,
+    return BlocProvider(
+      create: (_) => SessionCubit(),
+      child: BlocBuilder<SessionCubit, SessionState>(
+        builder: (context, session) {
+          final user = session.user;
+          final Widget screen;
+          if (session.switching) {
+            // أثناء تبديل الحساب نعرض شاشة انتقال حتى تُغلق شاشات الحساب السابق
+            screen = const AccountSwitchingScreen(key: ValueKey('switching'));
+          } else if (session.waiting) {
+            screen = const WelcomeSplash(key: ValueKey('loading'));
+          } else if (user != null && isAccountVerified(user)) {
+            screen = _CompleteRegistration(
+              key: ValueKey('complete-${user.uid}'),
+              user: user,
+            );
+          } else if (user != null) {
+            // الحساب موجود لكن البريد غير موثّق بعد
+            screen = const VerifyEmailScreen(key: ValueKey('verify'));
+          } else {
+            screen = const LoginScreen(key: ValueKey('login'));
+          }
+          return AnimatedSwitcher(
+            duration: const Duration(milliseconds: 350),
+            child: screen,
           );
-        } else if (snapshot.hasData) {
-          // الحساب موجود لكن البريد غير موثّق بعد
-          screen = const VerifyEmailScreen(key: ValueKey('verify'));
-        } else {
-          screen = const LoginScreen(key: ValueKey('login'));
-        }
-        return AnimatedSwitcher(
-          duration: const Duration(milliseconds: 350),
-          child: screen,
-        );
-      },
+        },
       ),
     );
   }
 }
 
-// نتيجة إكمال التسجيل
-enum _Outcome { ready, taken, needsProfile }
-
-// إكمال بيانات الحساب الموثّق (حجز الاسم والملف الشخصي) ثم فتح التطبيق
-class _CompleteRegistration extends StatefulWidget {
+class _CompleteRegistration extends StatelessWidget {
   final User user;
   const _CompleteRegistration({super.key, required this.user});
 
   @override
-  State<_CompleteRegistration> createState() => _CompleteRegistrationState();
+  Widget build(BuildContext context) {
+    return BlocProvider(
+      create: (_) => RegistrationCubit(user),
+      child: BlocConsumer<RegistrationCubit, RegistrationStatus>(
+        listener: (context, status) {
+          if (status != RegistrationStatus.taken) return;
+          ScaffoldMessenger.maybeOf(context)?.showSnackBar(const SnackBar(
+            content: Text('اسم المستخدم مستخدم، أنشئ حساباً باسم آخر'),
+            behavior: SnackBarBehavior.floating,
+          ));
+        },
+        builder: (context, status) {
+          final cubit = context.read<RegistrationCubit>();
+          switch (status) {
+            case RegistrationStatus.loading:
+            case RegistrationStatus.taken:
+              return const WelcomeSplash();
+            case RegistrationStatus.error:
+              return _RetryView(onRetry: cubit.load);
+            case RegistrationStatus.needsProfile:
+              return CompleteProfileScreen(
+                  key: const ValueKey('profile'), onDone: cubit.load);
+            case RegistrationStatus.ready:
+              return const _HomeChooser(key: ValueKey('home'));
+          }
+        },
+      ),
+    );
+  }
 }
 
-class _CompleteRegistrationState extends State<_CompleteRegistration> {
-  late Future<_Outcome> _future;
-  bool _handledTaken = false;
-
-  @override
-  void initState() {
-    super.initState();
-    _future = _run();
-  }
-
-  // تحديث الرمز أولاً، لأن القواعد تعتمد على حالة التحقق فيه
-  Future<_Outcome> _run() async {
-    await widget.user.getIdToken(true);
-    final ok = await completePendingRegistration(widget.user);
-    if (!ok) return _Outcome.taken;
-
-    // حسابات Google والهاتف لا تملك ملفاً بعد، فنطلب الاسم واسم المستخدم
-    final profile = await FirebaseDatabase.instance
-        .ref('users/${widget.user.uid}/username')
-        .get();
-    return profile.exists ? _Outcome.ready : _Outcome.needsProfile;
-  }
-
-  void _retry() => setState(() => _future = _run());
+/// حساب الدردشات جاهز: نفتح الدردشات دائماً.
+class _HomeChooser extends StatelessWidget {
+  const _HomeChooser({super.key});
 
   @override
   Widget build(BuildContext context) {
-    return FutureBuilder<_Outcome>(
-      future: _future,
-      builder: (context, snap) {
-        if (snap.connectionState != ConnectionState.done) {
-          return const WelcomeSplash();
-        }
-        if (snap.hasError) {
-          return _RetryView(onRetry: _retry);
-        }
-        if (snap.data == _Outcome.needsProfile) {
-          return CompleteProfileScreen(key: const ValueKey('profile'), onDone: _retry);
-        }
-        if (snap.data == _Outcome.taken) {
-          // اسم المستخدم حُجز في الأثناء، فنحذف الحساب ليُنشأ من جديد
-          if (!_handledTaken) {
-            _handledTaken = true;
-            WidgetsBinding.instance.addPostFrameCallback((_) async {
-              ScaffoldMessenger.maybeOf(context)?.showSnackBar(const SnackBar(
-                content: Text('اسم المستخدم مستخدم، أنشئ حساباً باسم آخر'),
-                behavior: SnackBarBehavior.floating,
-              ));
-              await widget.user.delete();
-            });
-          }
-          return const WelcomeSplash();
-        }
-        return const BanGuard(key: ValueKey('main'), child: MainScreen());
-      },
-    );
+    return const BanGuard(key: ValueKey('main'), child: MainScreen());
   }
 }
 
@@ -189,7 +162,10 @@ class _RetryView extends StatelessWidget {
               const SizedBox(height: 16),
               FilledButton(onPressed: onRetry, child: const Text('إعادة المحاولة')),
               TextButton(
-                onPressed: () => FirebaseAuth.instance.signOut(),
+                onPressed: () {
+                  switchSystem(null);
+                  FirebaseAuth.instance.signOut();
+                },
                 child: const Text('تسجيل الخروج',
                     style: TextStyle(color: Colors.white54)),
               ),

@@ -1,7 +1,9 @@
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_database/firebase_database.dart';
+import '../data/local_store.dart';
 import 'package:flutter/material.dart';
 import 'motion.dart';
+import 'system_gate.dart';
 import 'package:flutter/services.dart';
 import 'app_settings.dart';
 import 'chat_sounds.dart';
@@ -347,7 +349,7 @@ class SettingsScreen extends StatelessWidget {
               icon: Icons.format_color_text_rounded,
               color: const Color(0xFFFFB300),
               title: 'لون الاسم',
-              subtitle: 'لون اسمك يظهر للآخرين (باقة بريميوم)',
+              subtitle: 'لون اسمك يظهر للآخرين بعد أن يمنحك المشرف إياه',
               onTap: () => _open(context, const NameColorScreen()),
             ),
             _NavRow(
@@ -663,7 +665,7 @@ class _PrivacyScreenState extends State<PrivacyScreen> {
         StreamBuilder<DatabaseEvent>(
           stream: FirebaseDatabase.instance
               .ref('follow_privacy/${currentUid()}')
-              .onValue,
+              .onSaved,
           builder: (context, snap) {
             final v = snap.data?.snapshot.value;
             final showFollowers = !(v is Map && v['followers'] == false);
@@ -1122,8 +1124,8 @@ class _DeleteAccountScreenState extends State<DeleteAccountScreen> {
 
       // 3) نحذف حساب المصادقة في النهاية
       await user.delete();
-      // بعد الحذف يعود التطبيق تلقائياً لشاشة تسجيل الدخول
-      if (mounted) Navigator.of(context).popUntil((r) => r.isFirst);
+      // بعد الحذف يعود التطبيق لشاشة اختيار النظام
+      await switchSystem(null);
     } on FirebaseAuthException catch (e) {
       final msg = e.code == 'requires-recent-login'
           ? 'سجّل الخروج ثم الدخول من جديد، ثم حاول مرة أخرى'

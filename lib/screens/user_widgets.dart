@@ -6,6 +6,8 @@ import 'avatar_service.dart';
 import 'user_profile_screen.dart';
 import 'profile_preview.dart';
 import 'name_colors.dart';
+import '../data/app_database.dart';
+import '../data/local_store.dart';
 
 /// بيانات مستخدم مبسّطة تُقرأ من users/uid
 class UserInfo {
@@ -104,10 +106,12 @@ class _UserEntry {
   final String uid;
   final ValueNotifier<UserInfo?> notifier = ValueNotifier<UserInfo?>(null);
   StreamSubscription<DatabaseEvent>? _sub;
-  StreamSubscription<DatabaseEvent>? _styleSub;
+  StreamSubscription<Object?>? _styleSub;
   StreamSubscription<DatabaseEvent>? _avatarSub;
-  StreamSubscription<DatabaseEvent>? _colorGrantsSub;
-  StreamSubscription<DatabaseEvent>? _bannerSub;
+  StreamSubscription<Object?>? _colorGrantsSub;
+  StreamSubscription<Object?>? _bannerSub;
+  StreamSubscription<Object?>? _bannerGrantsSub;
+  Set<String> _bannerGrants = const {};
   Timer? _idle;
   int _refs = 0;
   Object? _userValue;
@@ -119,6 +123,37 @@ class _UserEntry {
 
   _UserEntry(this.uid);
 
+  String? _avatarB64;
+  // هل وصلت الصورة من الخادم (أو كاش Firebase) في هذه الجلسة؟
+  bool _avatarSeen = false;
+  bool _cacheTried = false;
+
+  // تحميل آخر نسخة محفوظة لتظهر فوراً، وتُستبدل بالبيانات الحية عند وصولها
+  Future<void> _loadCache() async {
+    try {
+      final c = await AppDatabase.instance.cachedUser(uid);
+      if (c == null) return;
+      _userValue ??= c.data;
+      final av = c.avatar;
+      if (av != null && !_avatarSeen) {
+        _avatarB64 = av;
+        _avatarImage = avatarProvider(av);
+      }
+      _emit();
+    } catch (_) {
+      // فشل قراءة الكاش لا يمنع العرض من الخادم
+    }
+  }
+
+  // حفظ آخر بيانات حية للمستخدم والصورة على الجهاز
+  void _persist() {
+    final v = _userValue;
+    if (v == null) return;
+    AppDatabase.instance
+        .saveUser(uid, v, _avatarB64, keepAvatar: !_avatarSeen)
+        .catchError((_) {});
+  }
+
   void _emit() {
     notifier.value = UserInfo.fromValue(
       uid,
@@ -126,7 +161,7 @@ class _UserEntry {
       bubbleStyle: _style,
       nameColorGrants: _colorGrants,
       avatarImage: _avatarImage,
-      banner: _banner,
+      banner: _banner != null && _bannerGrants.contains(_banner) ? _banner : null,
     );
   }
 
@@ -134,15 +169,18 @@ class _UserEntry {
     _refs++;
     _idle?.cancel();
     _idle = null;
+    if (!_cacheTried) {
+      _cacheTried = true;
+      _loadCache();
+    }
     _sub ??= FirebaseDatabase.instance.ref('users/$uid').onValue.listen((e) {
       _userValue = e.snapshot.value;
       _emit();
+      _persist();
     }, onError: (_) {});
     // مظهر الفقاعة للمستخدم نفسه: قراءة مشتركة مع بقية بياناته
-    _styleSub ??=
-        FirebaseDatabase.instance.ref('user_bubble_style/$uid').onValue.listen(
-      (e) {
-        final v = e.snapshot.value;
+    _styleSub ??= LocalStore.watch('user_bubble_style/$uid').listen(
+      (v) {
         _style = v is String ? v : null;
         _emit();
       },
@@ -153,17 +191,18 @@ class _UserEntry {
         FirebaseDatabase.instance.ref('avatars/$uid').onValue.listen(
       (e) {
         final v = e.snapshot.value;
+        _avatarSeen = true;
+        _avatarB64 = v is String ? v : null;
         _avatarImage = avatarProvider(v is String ? v : null);
         _emit();
+        _persist();
       },
       onError: (_) {},
     );
     // ألوان الأسماء الممنوحة من المشرف: لا يظهر اللون لأحد إلا إن كان ممنوحاً
-    _colorGrantsSub ??=
-        FirebaseDatabase.instance.ref('user_name_colors/$uid').onValue.listen(
-      (e) {
+    _colorGrantsSub ??= LocalStore.watch('user_name_colors/$uid').listen(
+      (v) {
         final granted = <String>{};
-        final v = e.snapshot.value;
         if (v is Map) {
           v.forEach((k, val) {
             if (val == true) granted.add(k.toString());
@@ -174,11 +213,23 @@ class _UserEntry {
       },
       onError: (_) {},
     );
+    // بانرات الحساب الممنوحة من المشرف: لا يظهر البانر لأحد إلا إن كان ممنوحاً
+    _bannerGrantsSub ??= LocalStore.watch('user_banner_grants/$uid').listen(
+      (v) {
+        final granted = <String>{};
+        if (v is Map) {
+          v.forEach((k, val) {
+            if (val == true) granted.add(k.toString());
+          });
+        }
+        _bannerGrants = granted;
+        _emit();
+      },
+      onError: (_) {},
+    );
     // بانر الحساب: يتحدّث لحظياً عند تغييره
-    _bannerSub ??=
-        FirebaseDatabase.instance.ref('user_banner/$uid').onValue.listen(
-      (e) {
-        final v = e.snapshot.value;
+    _bannerSub ??= LocalStore.watch('user_banner/$uid').listen(
+      (v) {
         _banner = v is String && v.isNotEmpty ? v : null;
         _emit();
       },
@@ -200,6 +251,8 @@ class _UserEntry {
       _colorGrantsSub = null;
       _bannerSub?.cancel();
       _bannerSub = null;
+      _bannerGrantsSub?.cancel();
+      _bannerGrantsSub = null;
     });
   }
 }

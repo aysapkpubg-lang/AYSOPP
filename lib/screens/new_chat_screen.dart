@@ -1,5 +1,6 @@
 import 'package:firebase_auth/firebase_auth.dart' hide UserInfo;
 import 'package:firebase_database/firebase_database.dart';
+import '../data/local_store.dart';
 import 'package:flutter/material.dart';
 import 'groups.dart';
 import 'user_profile_screen.dart';
@@ -20,7 +21,7 @@ class _NewChatScreenState extends State<NewChatScreen> {
   String _query = '';
 
   late final Stream<DatabaseEvent> _usersStream =
-      FirebaseDatabase.instance.ref('users').onValue;
+      FirebaseDatabase.instance.ref('users').onSaved;
   // آخر بحث برقم جروب (حتى لا يتكرر الطلب مع كل إعادة رسم)
   String _searchedCode = '';
   Future<String?>? _codeSearch;

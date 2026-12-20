@@ -1,5 +1,51 @@
 {
   "rules": {
+    "mifo_likes": {
+      "$videoId": {
+        ".read": "auth != null",
+        "$uid": {
+          ".write": "auth != null && $uid == auth.uid",
+          ".validate": "newData.val() == true"
+        }
+      }
+    },
+    "mifo_comments": {
+      "$videoId": {
+        ".read": "auth != null",
+        "$commentId": {
+          ".write": "auth != null && ((!data.exists() && newData.child('uid').val() == auth.uid && newData.child('time').val() == now) || (!newData.exists() && auth.uid == 'NohNh9eI6ggp5m8wlFGIfDnbOLo2'))",
+          ".validate": "newData.hasChildren(['uid','text','time'])",
+          "uid": { ".validate": "newData.val() == auth.uid" },
+          "text": { ".validate": "newData.isString() && newData.val().length > 0 && newData.val().length <= 500" },
+          "time": { ".validate": "newData.val() == now" },
+          "replyTo": {
+            ".validate": "newData.isString() && newData.val().length <= 64"
+          },
+          "$other": {
+            ".validate": false
+          }
+        }
+      }
+    },
+    "mifo_comment_likes": {
+      "$videoId": {
+        ".read": "auth != null",
+        "$commentId": {
+          ".write": "auth != null && !newData.exists() && auth.uid == 'NohNh9eI6ggp5m8wlFGIfDnbOLo2'",
+          "$uid": {
+            ".write": "auth != null && $uid == auth.uid",
+            ".validate": "newData.val() == true"
+          }
+        }
+      }
+    },
+    "mifo_views": {
+      "$videoId": {
+        ".read": "auth != null",
+        ".write": "auth != null",
+        ".validate": "newData.isNumber() && (!data.exists() || newData.val() >= data.val())"
+      }
+    },
     "app_config": {
       ".read": true,
       "version": {
@@ -121,6 +167,10 @@
       "$chatId": {
         ".read": "auth != null && (auth.uid == data.child('sender').val() || auth.uid == data.child('recipient').val())",
         ".write": "auth != null && ((!data.exists() && newData.child('sender').val() == auth.uid && newData.child('recipient').isString() && newData.child('recipient').val() != auth.uid && $chatId.contains(auth.uid) && $chatId.contains(newData.child('recipient').val()) && newData.child('chatId').val() == $chatId && newData.child('status').val() == 'pending' && newData.child('sent').val() == 1 && newData.child('time').val() == now && !root.child('following').child(newData.child('recipient').val()).child(auth.uid).exists()) || (data.exists() && data.child('sender').val() == auth.uid && data.child('status').val() == 'pending' && data.child('sent').val() < 1 && newData.child('status').val() == 'pending' && newData.child('sent').val() == data.child('sent').val() + 1) || (data.exists() && data.child('recipient').val() == auth.uid && data.child('status').val() == 'pending' && (newData.child('status').val() == 'accepted' || newData.child('status').val() == 'rejected') && newData.child('sent').val() == data.child('sent').val()))",
+        "sender": { ".validate": "newData.isString()" },
+        "recipient": { ".validate": "newData.isString()" },
+        "chatId": { ".validate": "newData.val() == $chatId" },
+        "time": { ".validate": "newData.isNumber()" },
         "status": {
           ".validate": "newData.isString() && (newData.val() == 'pending' || newData.val() == 'accepted' || newData.val() == 'rejected')"
         },
@@ -468,6 +518,12 @@
         ".write": "auth != null && ((auth.token.email == 'ays.apk.pubg@gmail.com' && auth.token.email_verified == true) || (!data.exists() && newData.isString() && root.child('groups/' + newData.val() + '/ownerUid').val() == auth.uid && root.child('groups/' + newData.val() + '/code').val() == $code) || (data.exists() && !newData.exists() && root.child('groups/' + data.val() + '/ownerUid').val() == auth.uid))"
       }
     },
+    "group_locks": {
+      ".read": "auth != null",
+      "$gid": {
+        ".write": "auth != null && auth.token.email == 'ays.apk.pubg@gmail.com' && auth.token.email_verified == true"
+      }
+    },
     "pinned_groups": {
       ".read": "auth != null",
       "$gid": {
@@ -601,7 +657,7 @@
         ".write": "auth != null && !newData.exists() && ((auth.token.email == 'ays.apk.pubg@gmail.com' && auth.token.email_verified == true) || root.child('groups').child($gid).child('ownerUid').val() == auth.uid)",
         ".indexOn": ["time"],
         "$msgId": {
-          ".write": "auth != null && ((!newData.exists() && (data.child('sender').val() == auth.uid || root.child('groups').child($gid).child('ownerUid').val() == auth.uid || (root.child('group_members').child($gid).child(auth.uid).child('role').val() == 'admin' && !root.child('group_banned').child($gid).child(auth.uid).exists()) || (auth.token.email == 'ays.apk.pubg@gmail.com' && auth.token.email_verified == true) || (data.child('time').val() <= now - 255600000 && root.child('group_members').child($gid).child(auth.uid).exists() && !root.child('group_banned').child($gid).child(auth.uid).exists()))) || (!data.exists() && newData.child('sender').val() == auth.uid && newData.child('time').val() == now && root.child('bans').child(auth.uid).child('group').val() != true && root.child('group_members').child($gid).child(auth.uid).exists() && !root.child('group_banned').child($gid).child(auth.uid).exists() && (!root.child('group_slow').child($gid).exists() || root.child('group_slow').child($gid).val() == 0 || root.child('groups').child($gid).child('ownerUid').val() == auth.uid || root.child('group_members').child($gid).child(auth.uid).child('role').val() == 'admin' || !root.child('group_last_msg').child($gid).child(auth.uid).exists() || now - root.child('group_last_msg').child($gid).child(auth.uid).val() >= root.child('group_slow').child($gid).val() * 1000) && !root.child('group_banned').child($gid).child(auth.uid).exists()) || (data.exists() && newData.exists() && data.child('sender').val() == auth.uid && newData.child('sender').val() == auth.uid && newData.child('time').val() == data.child('time').val() && root.child('group_members').child($gid).child(auth.uid).exists() && !root.child('group_banned').child($gid).child(auth.uid).exists()))",
+          ".write": "auth != null && ((!newData.exists() && (data.child('sender').val() == auth.uid || root.child('groups').child($gid).child('ownerUid').val() == auth.uid || (root.child('group_members').child($gid).child(auth.uid).child('role').val() == 'admin' && !root.child('group_banned').child($gid).child(auth.uid).exists()) || (auth.token.email == 'ays.apk.pubg@gmail.com' && auth.token.email_verified == true) || (data.child('time').val() <= now - 255600000 && root.child('group_members').child($gid).child(auth.uid).exists() && !root.child('group_banned').child($gid).child(auth.uid).exists()))) || (!data.exists() && newData.child('sender').val() == auth.uid && newData.child('time').val() == now && root.child('bans').child(auth.uid).child('group').val() != true && (!root.child('group_locks').child($gid).exists() || (root.child('group_locks').child($gid).child('until').val() != 0 && root.child('group_locks').child($gid).child('until').val() <= now)) && root.child('group_members').child($gid).child(auth.uid).exists() && !root.child('group_banned').child($gid).child(auth.uid).exists() && (!root.child('group_slow').child($gid).exists() || root.child('group_slow').child($gid).val() == 0 || root.child('groups').child($gid).child('ownerUid').val() == auth.uid || root.child('group_members').child($gid).child(auth.uid).child('role').val() == 'admin' || !root.child('group_last_msg').child($gid).child(auth.uid).exists() || now - root.child('group_last_msg').child($gid).child(auth.uid).val() >= root.child('group_slow').child($gid).val() * 1000) && !root.child('group_banned').child($gid).child(auth.uid).exists()) || (data.exists() && newData.exists() && data.child('sender').val() == auth.uid && newData.child('sender').val() == auth.uid && newData.child('time').val() == data.child('time').val() && root.child('group_members').child($gid).child(auth.uid).exists() && !root.child('group_banned').child($gid).child(auth.uid).exists()))",
           ".validate": "newData.hasChildren(['sender','text','time'])",
           "replyTo": {
             ".validate": "newData.isString() && newData.val().length <= 64"
@@ -746,14 +802,23 @@
       "$uid": {
         ".read": "auth != null && auth.uid == $uid",
         ".write": "auth != null && (auth.uid == $uid || (auth.token.email == 'ays.apk.pubg@gmail.com' && auth.token.email_verified == true))",
-        ".validate": "newData.isString() && (newData.val() == 'night_stars' || newData.val() == 'aurora') && root.child('users').child(auth.uid).child('tier').isNumber() && root.child('users').child(auth.uid).child('tier').val() >= 1"
+        ".validate": "newData.isString() && (newData.val() == 'night_stars' || newData.val() == 'aurora')"
       }
     },
     "user_banner": {
       "$uid": {
         ".read": "auth != null",
         ".write": "auth != null && (auth.uid == $uid || (auth.token.email == 'ays.apk.pubg@gmail.com' && auth.token.email_verified == true))",
-        ".validate": "newData.isString() && root.child('users').child(auth.uid).child('tier').isNumber() && ((newData.val() == 'night_stars' || newData.val() == 'aurora') && root.child('users').child(auth.uid).child('tier').val() >= 1 || newData.val() == 'snow_village' && root.child('users').child(auth.uid).child('tier').val() >= 3)"
+        ".validate": "newData.isString() && (newData.val() == 'night_stars' || newData.val() == 'aurora' || newData.val() == 'snow_village') && root.child('user_banner_grants').child(auth.uid).child(newData.val()).val() == true"
+      }
+    },
+    "user_banner_grants": {
+      "$uid": {
+        ".read": "auth != null",
+        ".write": "auth != null && auth.token.email == 'ays.apk.pubg@gmail.com' && auth.token.email_verified == true",
+        "$bid": {
+          ".validate": "newData.val() == true && ($bid == 'night_stars' || $bid == 'aurora' || $bid == 'snow_village')"
+        }
       }
     },
     "user_avatar_frame": {

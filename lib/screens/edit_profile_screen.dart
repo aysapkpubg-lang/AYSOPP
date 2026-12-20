@@ -2,11 +2,21 @@ import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_database/firebase_database.dart';
 import 'package:flutter/material.dart';
 import 'avatar_service.dart';
+import 'bio_card.dart';
+import 'social_links.dart';
 import 'username.dart';
 
 // المدة المطلوبة بين كل تغيير وآخر
 const Duration kNameChangeCooldown = Duration(days: 5);
 const Duration kUsernameChangeCooldown = Duration(days: 10);
+
+bool _sameLinks(Map<String, String> a, Map<String, String> b) {
+  if (a.length != b.length) return false;
+  for (final e in a.entries) {
+    if (b[e.key] != e.value) return false;
+  }
+  return true;
+}
 
 class EditProfileScreen extends StatefulWidget {
   const EditProfileScreen({super.key});
@@ -19,6 +29,19 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
   final String _uid = FirebaseAuth.instance.currentUser!.uid;
   final _name = TextEditingController();
   final _username = TextEditingController();
+
+  // السيرة الذاتية ومحاذاتها
+  final _bio = TextEditingController();
+  String _oldBio = '';
+  bool _bioCentered = false;
+  bool _oldBioCentered = false;
+
+  // روابط التواصل: حقل لكل منصة
+  final Map<String, TextEditingController> _links = {
+    for (final p in kSocialPlatforms) p.id: TextEditingController(),
+  };
+  Map<String, String> _oldLinks = {};
+  final Set<String> _linkInvalid = {};
 
   String _oldName = '';
   String _oldUsername = '';
@@ -43,6 +66,10 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
   void dispose() {
     _name.dispose();
     _username.dispose();
+    _bio.dispose();
+    for (final c in _links.values) {
+      c.dispose();
+    }
     super.dispose();
   }
 
@@ -97,6 +124,29 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
       _nameWait = _remaining(data['nameChangedAt'], kNameChangeCooldown, nowMs);
       _usernameWait =
           _remaining(data['usernameChangedAt'], kUsernameChangeCooldown, nowMs);
+
+      final bioRaw = data['bio'];
+      if (bioRaw is Map) {
+        _oldBio = '${bioRaw['text'] ?? ''}'.trim();
+        _oldBioCentered = bioRaw['align'] == 'center';
+      }
+      _bio.text = _oldBio;
+      _bioCentered = _oldBioCentered;
+
+      try {
+        final linksSnap = await db.ref('social_links/$_uid').get();
+        final lv = linksSnap.value;
+        if (lv is Map) {
+          for (final p in kSocialPlatforms) {
+            final raw = lv[p.id];
+            final clean = raw is String ? p.parse(raw) : null;
+            if (clean != null) _oldLinks[p.id] = clean;
+          }
+        }
+      } catch (_) {}
+      for (final p in kSocialPlatforms) {
+        _links[p.id]!.text = _oldLinks[p.id] ?? '';
+      }
     } catch (e) {
       _showMessage('تعذر تحميل البيانات: $e');
     } finally {
@@ -125,11 +175,37 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
   Future<void> _save() async {
     final name = _name.text.trim();
     final newUsername = _username.text.trim().toLowerCase();
+    final bioText = _bio.text.trim().replaceAll(RegExp(r'\n{3,}'), '\n\n');
+
+    // الروابط: نتحقق منها كلها قبل أي حفظ
+    final links = <String, String>{};
+    final invalid = <String>{};
+    for (final p in kSocialPlatforms) {
+      final text = _links[p.id]!.text.trim();
+      if (text.isEmpty) continue;
+      final clean = p.parse(text);
+      if (clean == null) {
+        invalid.add(p.id);
+      } else {
+        links[p.id] = clean;
+      }
+    }
+    if (invalid.isNotEmpty) {
+      setState(() {
+        _linkInvalid
+          ..clear()
+          ..addAll(invalid);
+      });
+      _showMessage('تحقق من روابط التواصل المكتوبة');
+      return;
+    }
 
     final nameChanged = !_nameLocked && name != _oldName;
     final usernameChanged = !_usernameLocked && newUsername != _oldUsername;
+    final bioChanged = bioText != _oldBio || _bioCentered != _oldBioCentered;
+    final linksChanged = !_sameLinks(links, _oldLinks);
 
-    if (!nameChanged && !usernameChanged) {
+    if (!nameChanged && !usernameChanged && !bioChanged && !linksChanged) {
       _showMessage('لم يتم إجراء أي تغيير');
       return;
     }
@@ -157,6 +233,7 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
         }
       }
 
+      final db = FirebaseDatabase.instance;
       final updates = <String, Object?>{};
       if (nameChanged) {
         updates['name'] = name;
@@ -166,14 +243,29 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
         updates['username'] = newUsername;
         updates['usernameChangedAt'] = ServerValue.timestamp;
       }
-      await FirebaseDatabase.instance.ref('users/$_uid').update(updates);
+      if (updates.isNotEmpty) {
+        await db.ref('users/$_uid').update(updates);
+      }
+
+      if (bioChanged) {
+        await db.ref('users/$_uid/bio').set(bioText.isEmpty
+            ? null
+            : {
+                'text': bioText,
+                'align': _bioCentered ? 'center' : 'start',
+              });
+      }
+
+      if (linksChanged) {
+        await db
+            .ref('social_links/$_uid')
+            .set(links.isEmpty ? null : links);
+      }
 
       // تحرير الاسم القديم بعد نجاح التحديث (فشله لا يلغي الحفظ)
       if (usernameChanged && _oldUsername.isNotEmpty) {
         try {
-          await FirebaseDatabase.instance
-              .ref('usernames/$_oldUsername')
-              .remove();
+          await db.ref('usernames/$_oldUsername').remove();
         } catch (_) {}
       }
 
@@ -312,6 +404,132 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
     );
   }
 
+  // صندوق قسم (السيرة، الروابط) بنفس شكل بطاقات الحقول
+  Widget _sectionBox({required Widget child}) {
+    final scheme = Theme.of(context).colorScheme;
+    return Container(
+      width: double.infinity,
+      margin: const EdgeInsets.only(bottom: 16),
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(20),
+        color: Color.alphaBlend(
+            scheme.primary.withValues(alpha: 0.07), scheme.surface),
+      ),
+      child: child,
+    );
+  }
+
+  Widget _sectionTitle(IconData icon, Color color, String title) {
+    return Row(
+      children: [
+        Icon(icon, color: color, size: 20),
+        const SizedBox(width: 8),
+        Expanded(
+          child: Text(title,
+              style: const TextStyle(fontWeight: FontWeight.w800)),
+        ),
+      ],
+    );
+  }
+
+  Widget _bioSection() {
+    final scheme = Theme.of(context).colorScheme;
+    final border = OutlineInputBorder(
+      borderRadius: BorderRadius.circular(14),
+      borderSide: BorderSide.none,
+    );
+    return _sectionBox(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          _sectionTitle(
+              Icons.badge_outlined, const Color(0xFF2EAD8F), 'السيرة الذاتية'),
+          const SizedBox(height: 12),
+          TextField(
+            controller: _bio,
+            minLines: 4,
+            maxLines: 7,
+            maxLength: kMaxBioLength,
+            textAlign: _bioCentered ? TextAlign.center : TextAlign.start,
+            decoration: InputDecoration(
+              hintText: 'اكتب نبذة عنك...',
+              filled: true,
+              fillColor: scheme.onSurface.withValues(alpha: 0.06),
+              border: border,
+              enabledBorder: border,
+              focusedBorder: border.copyWith(
+                  borderSide: BorderSide(color: scheme.primary, width: 1.5)),
+            ),
+          ),
+          const SizedBox(height: 8),
+          SegmentedButton<bool>(
+            segments: const [
+              ButtonSegment(
+                value: false,
+                icon: Icon(Icons.format_align_right_rounded),
+                label: Text('محاذاة عادية'),
+              ),
+              ButtonSegment(
+                value: true,
+                icon: Icon(Icons.format_align_center_rounded),
+                label: Text('توسيط'),
+              ),
+            ],
+            selected: {_bioCentered},
+            onSelectionChanged: (s) => setState(() => _bioCentered = s.first),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _linkField(SocialPlatform p) {
+    final scheme = Theme.of(context).colorScheme;
+    final border = OutlineInputBorder(
+      borderRadius: BorderRadius.circular(14),
+      borderSide: BorderSide.none,
+    );
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 12),
+      child: TextField(
+        controller: _links[p.id],
+        textDirection: TextDirection.ltr,
+        autocorrect: false,
+        enableSuggestions: false,
+        onChanged: (_) => setState(() => _linkInvalid.remove(p.id)),
+        decoration: InputDecoration(
+          labelText: p.label,
+          hintText: p.hint,
+          errorText: _linkInvalid.contains(p.id)
+              ? 'معرّف أو رابط غير صالح'
+              : null,
+          prefixIcon: Icon(p.icon, color: scheme.primary),
+          filled: true,
+          fillColor: scheme.onSurface.withValues(alpha: 0.06),
+          border: border,
+          enabledBorder: border,
+          focusedBorder: border.copyWith(
+              borderSide: BorderSide(color: scheme.primary, width: 1.5)),
+        ),
+      ),
+    );
+  }
+
+  Widget _linksSection() {
+    return _sectionBox(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          _sectionTitle(
+              Icons.link_rounded, const Color(0xFF7C6CF2), 'روابط التواصل'),
+          const SizedBox(height: 12),
+          for (final p in kSocialPlatforms) _linkField(p),
+        ],
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     return Directionality(
@@ -351,6 +569,8 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
                           ? 'يمكنك تغيير اسم المستخدم بعد ${_formatWait(_usernameWait)}'
                           : 'مرة كل 10 أيام • 3 أحرف على الأقل، إنجليزية وأرقام و _',
                     ),
+                    _bioSection(),
+                    _linksSection(),
                   ],
                 ),
               ),
@@ -369,9 +589,7 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
                       textStyle: const TextStyle(
                           fontSize: 15, fontWeight: FontWeight.w800),
                     ),
-                    onPressed: _saving || (_nameLocked && _usernameLocked)
-                        ? null
-                        : _save,
+                    onPressed: _saving ? null : _save,
                     child: _saving
                         ? const SizedBox(
                             width: 22,

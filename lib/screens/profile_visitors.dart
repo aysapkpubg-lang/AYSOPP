@@ -1,5 +1,6 @@
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_database/firebase_database.dart';
+import '../data/local_store.dart';
 import 'package:flutter/material.dart';
 import 'skeleton.dart';
 import 'unread.dart' show ServerClock;
@@ -75,8 +76,8 @@ class _ProfileVisitorsScreenState extends State<ProfileVisitorsScreen> {
   final DatabaseReference _ref =
       FirebaseDatabase.instance.ref('profile_visitors/$_me');
   // يُنشأ من جديد عند إعادة تفعيل السجل
-  late Stream<DatabaseEvent> _visits = _ref.onValue;
-  late final Stream<DatabaseEvent> _privacy = visitPrivacyRef().onValue;
+  late Stream<DatabaseEvent> _visits = _ref.onSaved;
+  late final Stream<DatabaseEvent> _privacy = visitPrivacyRef().onSaved;
 
   // الأحدث أولاً، مع حذف ما تجاوز مدة البقاء
   List<({String uid, int time})> _parse(Object? v) {
@@ -226,7 +227,7 @@ class _ProfileVisitorsScreenState extends State<ProfileVisitorsScreen> {
                   ),
                   value: enabled,
                   onChanged: (v) {
-                    if (v) setState(() => _visits = _ref.onValue);
+                    if (v) setState(() => _visits = _ref.onSaved);
                     visitPrivacyRef().set(v).catchError((_) {});
                   },
                 ),

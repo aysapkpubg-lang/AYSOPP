@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_database/firebase_database.dart';
+import '../data/local_store.dart';
 import 'package:flutter/material.dart';
 import 'motion.dart';
 import 'achievements.dart';
@@ -121,7 +122,7 @@ class UserProfileScreen extends StatelessWidget {
     return UserLive(
       uid: uid,
       builder: (context, user) => StreamBuilder<DatabaseEvent>(
-        stream: FirebaseDatabase.instance.ref('blocks/$myUid/$uid').onValue,
+        stream: FirebaseDatabase.instance.ref('blocks/$myUid/$uid').onSaved,
         builder: (context, snap) {
           final blocked = snap.data?.snapshot.exists == true;
           return Padding(
@@ -267,7 +268,7 @@ class UserProfileScreen extends StatelessWidget {
                 // إذا حظرني هذا المستخدم لا يُعرض حسابه لي
                 stream: FirebaseDatabase.instance
                     .ref('hidden_from/$myUid/$uid')
-                    .onValue,
+                    .onSaved,
                 builder: (context, snap) {
                   if (snap.data?.snapshot.exists == true) {
                     return const Center(
@@ -323,11 +324,11 @@ class _StreakChipState extends State<_StreakChip> {
   @override
   Widget build(BuildContext context) {
     return StreamBuilder<DatabaseEvent>(
-      stream: FirebaseDatabase.instance.ref('streak_allow/$_chatId').onValue,
+      stream: FirebaseDatabase.instance.ref('streak_allow/$_chatId').onSaved,
       builder: (context, allowSnap) {
         final forced = allowSnap.data?.snapshot.value == true;
         return StreamBuilder<DatabaseEvent>(
-          stream: FirebaseDatabase.instance.ref('chat_streaks/$_chatId').onValue,
+          stream: FirebaseDatabase.instance.ref('chat_streaks/$_chatId').onSaved,
           builder: (context, snap) {
             final st = StreakState.from(snap.data?.snapshot.value);
             final now = StreakClock.now();
@@ -369,7 +370,7 @@ class _OtherActionsState extends State<_OtherActions> {
   late final Stream<bool> _iFollow = watchIsFollowing(widget.uid);
   late final Stream<DatabaseEvent> _heFollows = FirebaseDatabase.instance
       .ref('following/${widget.uid}/${widget.myUid}')
-      .onValue;
+      .onSaved;
   bool _busy = false;
 
   Future<void> _toggleFollow(bool following) async {

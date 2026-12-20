@@ -8,7 +8,6 @@ output = "build/classes"
 
 [sourceSets.main]
 scope = "IMPLEMENTATION"
-assets = ["assets"]
 dart-source = ["bin", "lib"]
 
 [sourceSets.test]

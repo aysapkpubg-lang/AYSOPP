@@ -7,10 +7,12 @@ import 'outbox_status.dart';
 import 'push.dart';
 import 'streaks.dart';
 import 'package:firebase_database/firebase_database.dart';
+import '../data/local_store.dart';
 import 'package:flutter/material.dart';
 import 'motion.dart';
 import 'package:flutter/services.dart';
 import 'bans.dart';
+import '../data/app_database.dart';
 
 import 'group_info_screen.dart';
 import 'groups.dart';
@@ -32,7 +34,6 @@ import 'verified_bubble.dart';
 import 'premium_send_effect.dart';
 import 'message_cleanup.dart';
 import 'chat_background.dart';
-import 'mention_text.dart';
 import 'typing_indicator.dart';
 import 'user_profile_screen.dart';
 import 'user_widgets.dart';
@@ -105,10 +106,10 @@ class _GroupChatScreenState extends State<GroupChatScreen> {
 
   late final Stream<DatabaseEvent> _groupStream =
       // broadcast: الشريط يُبنى من جديد عند كل تحديد وإلغائه، فيُعاد الاشتراك في هذا الـ Stream
-      _db.ref('groups/${widget.groupId}').onValue.asBroadcastStream();
+      _db.ref('groups/${widget.groupId}').onSaved.asBroadcastStream();
   DatabaseEvent? _lastGroupEvent;
   late final Stream<DatabaseEvent> _membersStream =
-      _db.ref('group_members/${widget.groupId}').onValue.asBroadcastStream();
+      _db.ref('group_members/${widget.groupId}').onSaved.asBroadcastStream();
 
   StreamSubscription<DatabaseEvent>? _typingSub;
   List<String> _typingUids = [];
@@ -160,14 +161,14 @@ class _GroupChatScreenState extends State<GroupChatScreen> {
   bool get _slowApplies => _slowSeconds > 0 && !_canManage;
 
   void startSlowMode() {
-    _slowSub = _db.ref('group_slow/${widget.groupId}').onValue.listen((e) {
+    _slowSub = _db.ref('group_slow/${widget.groupId}').onSaved.listen((e) {
       final v = e.snapshot.value;
       if (!mounted) return;
       setState(() => _slowSeconds = v is num ? v.toInt() : 0);
       _recomputeCooldown();
     }, onError: (_) {});
     _lastSub =
-        _db.ref('group_last_msg/${widget.groupId}/$_myUid').onValue.listen((e) {
+        _db.ref('group_last_msg/${widget.groupId}/$_myUid').onSaved.listen((e) {
       final v = e.snapshot.value;
       _lastSentMs = v is num ? v.toInt() : 0;
       _recomputeCooldown();
@@ -351,9 +352,6 @@ class _GroupChatScreenState extends State<GroupChatScreen> {
   // مظهر فقاعتي المختار (null = لم أختر)
   String? _meStyle;
   StreamSubscription<DatabaseEvent>? _meStyleSub;
-  // باقتي لتأثير الإرسال الذهبي (0 = مجانية)
-  int _meTier = 0;
-  StreamSubscription<DatabaseEvent>? _meTierSub;
   // حظر الأدمن لي من الدردشة في الجروبات (لا ينطبق على الأدمن)
   bool _chatBanned = false;
   StreamSubscription<UserBans>? _chatBanSub;
@@ -367,6 +365,7 @@ class _GroupChatScreenState extends State<GroupChatScreen> {
   StreamSubscription<DatabaseEvent>? _reactSub;
 
   Future<void> _toggleReaction(String msgId, String emoji) async {
+    if (_isArchived(_history[msgId])) return;
     final ref = _db.ref('group_reactions/${widget.groupId}/$msgId/$_myUid');
     try {
       // الضغط على نفس الإيموجي مرة أخرى يلغي التفاعل
@@ -385,6 +384,7 @@ class _GroupChatScreenState extends State<GroupChatScreen> {
 
   // قائمة اختيار الإيموجي عند الضغطة الواحدة على الرسالة
   Future<void> _showReactPicker(Map<String, dynamic> m) async {
+    if (_isArchived(m)) return;
     final id = m['id'] as String;
     final emoji =
         await showReactionSheet(context, selected: _reactions[id]?[_myUid]);
@@ -430,23 +430,19 @@ class _GroupChatScreenState extends State<GroupChatScreen> {
     }, onError: (_) {});
     _muteSub = _db
         .ref('group_mutes/${widget.groupId}/$_myUid')
-        .onValue
+        .onSaved
         .listen((e) {
       final v = e.snapshot.value;
       if (mounted) setState(() => _muteUntil = v is num ? v.toInt() : 0);
     }, onError: (_) {});
-    _meVerSub = _db.ref('users/$_myUid/isVerified').onValue.listen((e) {
+    _meVerSub = _db.ref('users/$_myUid/isVerified').onSaved.listen((e) {
       if (mounted) setState(() => _meVerified = e.snapshot.value == true);
     }, onError: (_) {});
-    _meStyleSub = _db.ref('user_bubble_style/$_myUid').onValue.listen((e) {
+    _meStyleSub = _db.ref('user_bubble_style/$_myUid').onSaved.listen((e) {
       final v = e.snapshot.value;
       if (mounted) setState(() => _meStyle = v is String ? v : null);
     }, onError: (_) {});
-    _meTierSub = _db.ref('users/$_myUid/tier').onValue.listen((e) {
-      final v = e.snapshot.value;
-      if (mounted) setState(() => _meTier = v is num ? v.toInt() : 0);
-    }, onError: (_) {});
-    _ownerSub = _db.ref('groups/${widget.groupId}').onValue.listen((e) {
+    _ownerSub = _db.ref('groups/${widget.groupId}').onSaved.listen((e) {
       _deleted = !e.snapshot.exists;
       final info = GroupInfo.fromValue(widget.groupId, e.snapshot.value);
       _ownerUid = info.ownerUid;
@@ -456,7 +452,7 @@ class _GroupChatScreenState extends State<GroupChatScreen> {
       _updateAccess();
     }, onError: (_) {});
     // استعادة مسودة الجروب (مرة واحدة عند الفتح)
-    _draftSub = _db.ref('drafts/$_myUid/${widget.groupId}').onValue.listen((e) {
+    _draftSub = _db.ref('drafts/$_myUid/${widget.groupId}').onSaved.listen((e) {
       if (_draftRestored) return;
       _draftRestored = true;
       final v = e.snapshot.value;
@@ -466,15 +462,15 @@ class _GroupChatScreenState extends State<GroupChatScreen> {
             TextSelection.collapsed(offset: _controller.text.length);
       }
     }, onError: (_) {});
-    _savedSub = savedRefFor(_myUid).onValue.listen((e) {
+    _savedSub = savedRefFor(_myUid).onSaved.listen((e) {
       final v = e.snapshot.value;
       final ids = v is Map ? v.keys.map((k) => k.toString()).toSet() : <String>{};
       if (mounted) setState(() => _savedIds = ids);
     }, onError: (_) {});
-    _pinSub = _pinsRef.onValue.listen((e) {
+    _pinSub = _pinsRef.onSaved.listen((e) {
       if (mounted) setState(() => _pins = activePins(e.snapshot.value));
     }, onError: (_) {});
-    _reactSub = _db.ref('group_reactions/${widget.groupId}').onValue.listen((e) {
+    _reactSub = _db.ref('group_reactions/${widget.groupId}').onSaved.listen((e) {
       final v = e.snapshot.value;
       final out = <String, Map<String, String>>{};
       if (v is Map) {
@@ -489,7 +485,7 @@ class _GroupChatScreenState extends State<GroupChatScreen> {
       if (mounted) setState(() => _reactions = out);
     }, onError: (_) {});
     startSlowMode();
-    _offsetSub = _db.ref('.info/serverTimeOffset').onValue.listen((e) {
+    _offsetSub = _db.ref('.info/serverTimeOffset').onSaved.listen((e) {
       final v = e.snapshot.value;
       if (v is num && mounted) setState(() => _serverOffset = v.toInt());
     });
@@ -500,7 +496,7 @@ class _GroupChatScreenState extends State<GroupChatScreen> {
     });
     _memberSub = _db
         .ref('group_members/${widget.groupId}/$_myUid')
-        .onValue
+        .onSaved
         .listen((e) {
       _member = e.snapshot.exists;
       final mv = e.snapshot.value;
@@ -515,7 +511,7 @@ class _GroupChatScreenState extends State<GroupChatScreen> {
     });
     _bannedSub = _db
         .ref('group_banned/${widget.groupId}/$_myUid')
-        .onValue
+        .onSaved
         .listen((e) {
       _banned = e.snapshot.exists;
       _updateAccess();
@@ -523,6 +519,69 @@ class _GroupChatScreenState extends State<GroupChatScreen> {
       _banned = false;
       _updateAccess();
     });
+  }
+
+  // ---------- الرسائل المحفوظة على الجهاز: تظهر فوراً قبل وصول بيانات الخادم
+  // المعرّف في جدول الرسائل يبدأ بـ g_ حتى لا يختلط مع محادثات الأفراد
+  String get _cacheKey => 'g_${widget.groupId}';
+  // كل ما يُعرض: رسائل الخادم + القديمة المحفوظة على الجهاز
+  final Map<String, Map<String, dynamic>> _history = {};
+  List<Map<String, dynamic>> _historyList = [];
+
+  bool _isArchived(Map<String, dynamic>? m) =>
+      m != null && MessageCleanup.isExpired(m['time'], _nowMs);
+
+  void _sortHistory() {
+    _historyList = _history.values.toList()
+      ..sort((a, b) =>
+          ((a['time'] ?? 0) as int).compareTo((b['time'] ?? 0) as int));
+  }
+
+  // ما اختفى من الخادم قبل انتهاء مدته حُذف فعلاً، وما انتهت مدته يبقى
+  void _mergeServer(List<Map<String, dynamic>> list) {
+    final ids = list.map((m) => m['id']).toSet();
+    _history.removeWhere((id, m) => !ids.contains(id) && !_isArchived(m));
+    for (final m in list) {
+      _history[m['id'] as String] = m;
+    }
+    _sortHistory();
+  }
+
+  Future<void> _loadGroupCache() async {
+    try {
+      final cached =
+          await AppDatabase.instance.messages(_myUid, _cacheKey);
+      if (!mounted || cached.isEmpty) return;
+      setState(() {
+        for (final m in cached) {
+          _history.putIfAbsent(m['id'] as String, () => m);
+        }
+        _sortHistory();
+      });
+    } catch (_) {}
+  }
+
+  // حذف رسالة لم تعد على الخادم من هذا الجهاز
+  Future<void> _deleteLocal(String id) async {
+    await AppDatabase.instance.deleteMessage(_myUid, _cacheKey, id);
+    if (!mounted) return;
+    setState(() {
+      _history.remove(id);
+      _sortHistory();
+    });
+  }
+
+  Future<void> _saveGroupCache(List<Map<String, dynamic>> list) async {
+    try {
+      // لا نعتبر القائمة كاملة (فنحذف المحفوظ الأقدم) إلا ونحن متصلون
+      final complete = list.length < 100 &&
+          (await _db.ref('.info/connected').onSaved.first).snapshot.value ==
+              true;
+      await AppDatabase.instance
+          .saveMessages(_myUid, _cacheKey, list, complete: complete);
+    } catch (_) {
+      // فشل التخزين المحلي لا يوقف الجروب
+    }
   }
 
   // ---------- تحليل الرسائل وترتيبها مرة واحدة لكل حدث
@@ -548,8 +607,11 @@ class _GroupChatScreenState extends State<GroupChatScreen> {
     if (_canRead && _messagesStream == null) {
       final q = _messagesRef.orderByChild('time').limitToLast(100);
       q.keepSynced(true); // حفظ رسائل الجروب محلياً
-      _messagesStream = q.onValue.map((e) {
+      _loadGroupCache();
+      _messagesStream = q.onSaved.map((e) {
         final parsed = _parseMessages(e);
+        _saveGroupCache(parsed.list);
+        _mergeServer(parsed.list);
         _markReadIfNew(parsed);
         _incomingSounds.check(parsed.list, _myUid);
         return parsed;
@@ -579,7 +641,7 @@ class _GroupChatScreenState extends State<GroupChatScreen> {
 
   // من يكتب الآن في الجروب (غيري)
   void _listenTyping() {
-    _typingSub = _db.ref('group_typing/${widget.groupId}').onValue.listen(
+    _typingSub = _db.ref('group_typing/${widget.groupId}').onSaved.listen(
       (event) {
         final raw = event.snapshot.value;
         final uids = raw is Map
@@ -602,7 +664,7 @@ class _GroupChatScreenState extends State<GroupChatScreen> {
     _groupListCtl.dispose();
     _meVerSub?.cancel();
     _meStyleSub?.cancel();
-    _meTierSub?.cancel();
+    _meStyleSub?.cancel();
     _chatBanSub?.cancel();
     _muteSub?.cancel();
     _reactSub?.cancel();
@@ -854,7 +916,8 @@ class _GroupChatScreenState extends State<GroupChatScreen> {
 
   Future<void> _bulkDelete() async {
     final mine = _selectedMsgs()
-        .where((m) => m['sender'] == _myUid || _canManage)
+        .where(
+            (m) => m['sender'] == _myUid || _canManage || _isArchived(m))
         .toList();
     if (mine.isEmpty) return;
     final ok = await showDialog<bool>(
@@ -878,6 +941,7 @@ class _GroupChatScreenState extends State<GroupChatScreen> {
     if (ok != true) return;
     await Future.wait(mine.map((m) async {
       final id = m['id'] as String;
+      if (_isArchived(m)) return _deleteLocal(id);
       await _messagesRef.child(id).remove().catchError((_) {});
       await _pinsRef.child(id).remove().catchError((_) {});
     }));
@@ -1200,7 +1264,7 @@ class _GroupChatScreenState extends State<GroupChatScreen> {
                 Text('إبلاغ'),
               ]),
             ),
-          if (isMe && _member == true && !isSticker &&
+          if (isMe && _member == true && !isSticker && !_isArchived(m) &&
               pollIdOf('${m['text'] ?? ''}') == null)
             SimpleDialogOption(
               onPressed: () {
@@ -1230,7 +1294,7 @@ class _GroupChatScreenState extends State<GroupChatScreen> {
                     : 'حفظ بنجمة'),
               ]),
             ),
-          if (_canManage && _member == true && !isSticker)
+          if (_canManage && _member == true && !isSticker && !_isArchived(m))
             SimpleDialogOption(
               onPressed: () {
                 Navigator.pop(ctx);
@@ -1244,7 +1308,7 @@ class _GroupChatScreenState extends State<GroupChatScreen> {
                 Text(_isPinned(m['id'] as String) ? 'إلغاء التثبيت' : 'تثبيت'),
               ]),
             ),
-          if (isMe || _canManage)
+          if (isMe || _canManage || _isArchived(m))
             SimpleDialogOption(
               onPressed: () {
                 Navigator.pop(ctx);
@@ -1286,6 +1350,12 @@ class _GroupChatScreenState extends State<GroupChatScreen> {
       return;
     }
     if (!mounted) return;
+    // الرسائل القديمة المحفوظة على الجهاز تدخل في البحث أيضاً
+    final found = all.map((m) => m['id']).toSet();
+    all = [
+      ..._historyList.where((m) => _isArchived(m) && !found.contains(m['id'])),
+      ...all,
+    ];
 
     String query = '';
     await showDialog<void>(
@@ -1400,6 +1470,10 @@ class _GroupChatScreenState extends State<GroupChatScreen> {
       ),
     );
     if (ok != true) return;
+    if (_isArchived(m)) {
+      await _deleteLocal(m['id'] as String);
+      return;
+    }
     try {
       await _messagesRef.child(m['id'] as String).remove();
       // حذف رسالة عضو آخر إجراء إدارة يُسجَّل باسم المشرف
@@ -1503,13 +1577,13 @@ class _GroupChatScreenState extends State<GroupChatScreen> {
 
   // فقاعة الكتابة أسفل الرسائل مع صورة من يكتب
   Widget _typingBubble() {
-    return TypingBubble(
+    return ModernTypingBubble(
       visible: _typingUids.isNotEmpty,
-      leading: _typingUids.isEmpty
+      avatar: _typingUids.isEmpty
           ? null
           : UserLive(
               uid: _typingUids.first,
-              builder: (context, u) => UserAvatar(user: u, radius: 16),
+              builder: (context, u) => UserAvatar(user: u, radius: 12),
             ),
     );
   }
@@ -1535,7 +1609,7 @@ class _GroupChatScreenState extends State<GroupChatScreen> {
     final isMe = sender == _myUid;
 
     // فقاعة الرسالة: حسب المظهر المختار للمرسل، والموثق يحصل على الفقاعة الفاخرة
-    Widget bubbleFor(bool verified, String? styleId, {int tier = 0, Widget? header}) => SwipeToReply(
+    Widget bubbleFor(bool verified, String? styleId, {Widget? header}) => SwipeToReply(
       isMe: isMe,
       enabled: !_selecting &&
           stickerFileOf(m['text'] ?? '') == null &&
@@ -1572,7 +1646,6 @@ class _GroupChatScreenState extends State<GroupChatScreen> {
         verified: verified,
         isMe: isMe,
         styleId: styleId,
-        senderTier: tier,
                 fresh: isFreshMessage(m['time'], _nowMs),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.end,
@@ -1636,7 +1709,9 @@ class _GroupChatScreenState extends State<GroupChatScreen> {
           const Icon(Icons.timer_outlined, size: 11, color: Colors.grey),
           const SizedBox(width: 3),
           Text(
-            MessageCleanup.remainingText(m['time'], _nowMs),
+            _isArchived(m)
+                ? 'محفوظة على جهازك'
+                : MessageCleanup.remainingText(m['time'], _nowMs),
             style: const TextStyle(fontSize: 10, color: Colors.grey),
           ),
         ],
@@ -1651,7 +1726,7 @@ class _GroupChatScreenState extends State<GroupChatScreen> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             mainAxisSize: MainAxisSize.min,
-            children: [bubbleFor(_meVerified, _meStyle, tier: _meTier), _reactionRow(m['id'] as String), timeLeft],
+            children: [bubbleFor(_meVerified, _meStyle), _reactionRow(m['id'] as String), timeLeft],
           ),
         ),
       );
@@ -1677,7 +1752,6 @@ class _GroupChatScreenState extends State<GroupChatScreen> {
                     bubbleFor(
                       u.verified,
                       u.bubbleStyle,
-                      tier: u.tier,
                                             header:
                       // اسم المرسل داخل الفقاعة (يفتح ملفه الشخصي)
                       // بدون Align حتى لا تتمدد الفقاعة بعرض الشاشة
@@ -1957,7 +2031,7 @@ class _GroupChatScreenState extends State<GroupChatScreen> {
   // للجروب الخاص: زر طلب الانضمام، أو إلغاء الطلب إذا كان معلقاً
   Widget _privateRequestBar() {
     return StreamBuilder<DatabaseEvent>(
-      stream: _db.ref('join_requests/${widget.groupId}/$_myUid').onValue,
+      stream: _db.ref('join_requests/${widget.groupId}/$_myUid').onSaved,
       builder: (context, snap) {
         if (!snap.hasData) return const SizedBox.shrink();
         final pending = snap.data!.snapshot.exists;
@@ -2053,20 +2127,12 @@ class _GroupChatScreenState extends State<GroupChatScreen> {
                 if (snap.hasError) {
                   return Center(child: Text('تعذر تحميل الرسائل: ${snap.error}'));
                 }
-                if (!snap.hasData) {
+                // قبل وصول بيانات الخادم نعرض النسخة المحفوظة إن وجدت
+                if (!snap.hasData && _history.isEmpty) {
                   return const Center(child: CircularProgressIndicator());
                 }
-                final data = snap.data!;
-                final byId = data.byId;
-
-                // إخفاء الرسائل المنتهية فوراً (بدون تعديل القائمة المخزّنة)
-                final now = _nowMs;
-                var list = data.list;
-                if (list.any((m) => MessageCleanup.isExpired(m['time'], now))) {
-                  list = list
-                      .where((m) => !MessageCleanup.isExpired(m['time'], now))
-                      .toList();
-                }
+                final byId = _history;
+                var list = _historyList;
 
                 // أضف رسائلي المعلّقة (قيد الإرسال أو الفاشلة) بعد الرسائل المحفوظة
                 final serverIds = list.map((m) => m['id']).toSet();

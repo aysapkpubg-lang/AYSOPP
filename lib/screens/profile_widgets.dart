@@ -55,12 +55,16 @@ class ProfileHeader extends StatelessWidget {
   /// شارات تحت المعرّف (حالة الاتصال، موثّق ...)
   final List<Widget> chips;
 
+  /// عند تمريره يظهر قلم صغير بجانب الاسم لتعديل الملف الشخصي
+  final VoidCallback? onEdit;
+
   const ProfileHeader({
     super.key,
     required this.user,
     required this.topInset,
     this.avatarBadge,
     this.chips = const [],
+    this.onEdit,
   });
 
   Widget _circle(double size, double opacity) => Container(
@@ -174,12 +178,29 @@ class ProfileHeader extends StatelessWidget {
           onLongPress: () => _copy(context, user.shownName, 'الاسم'),
           child: Padding(
             padding: const EdgeInsets.symmetric(horizontal: 24),
-            child: NameWithBadge(
-              name: user.shownName,
-              verified: user.verified,
-              nameColor: user.nameTint,
-              badgeSize: 22,
-              style: const TextStyle(fontSize: 26, fontWeight: FontWeight.w800),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Flexible(
+                  child: NameWithBadge(
+                    name: user.shownName,
+                    verified: user.verified,
+                    nameColor: user.nameTint,
+                    badgeSize: 22,
+                    style:
+                        const TextStyle(fontSize: 26, fontWeight: FontWeight.w800),
+                  ),
+                ),
+                if (onEdit != null) ...[
+                  const SizedBox(width: 4),
+                  IconButton(
+                    tooltip: 'تعديل الملف الشخصي',
+                    visualDensity: VisualDensity.compact,
+                    onPressed: onEdit,
+                    icon: Icon(Icons.edit_rounded, size: 20, color: hint),
+                  ),
+                ],
+              ],
             ),
           ),
         ),

@@ -1,5 +1,5 @@
-import 'package:firebase_database/firebase_database.dart';
 import 'package:flutter/material.dart';
+import '../data/local_store.dart';
 import 'user_profile_screen.dart';
 import 'user_widgets.dart';
 import 'verified_badge.dart';
@@ -66,8 +66,7 @@ Widget _userTile(BuildContext context, String uid) {
   );
 }
 
-List<String> _uidsOf(DatabaseEvent e) {
-  final raw = e.snapshot.value;
+List<String> _uidsOf(Object? raw) {
   return raw is Map ? (raw.keys.map((k) => '$k').toList()..sort()) : <String>[];
 }
 
@@ -84,20 +83,19 @@ class _UidList extends StatefulWidget {
 }
 
 class _UidListState extends State<_UidList> {
-  late final Stream<DatabaseEvent> _stream =
-      FirebaseDatabase.instance.ref(widget.path).onValue;
+  late final Stream<Object?> _stream = LocalStore.watch(widget.path);
 
   @override
   Widget build(BuildContext context) {
-    return StreamBuilder<DatabaseEvent>(
+    return StreamBuilder<Object?>(
       stream: _stream,
       builder: (context, snap) {
         // القائمة مخفية بقرار صاحب الحساب: قواعد القاعدة ترفض القراءة
         if (snap.hasError) return const Center(child: Text(_hiddenText));
-        if (!snap.hasData) {
+        if (snap.connectionState != ConnectionState.active) {
           return const Center(child: CircularProgressIndicator());
         }
-        final uids = _uidsOf(snap.data!);
+        final uids = _uidsOf(snap.data);
         if (uids.isEmpty) {
           return Center(child: Text(widget.emptyText));
         }
@@ -121,27 +119,27 @@ class _FriendsList extends StatefulWidget {
 }
 
 class _FriendsListState extends State<_FriendsList> {
-  late final Stream<DatabaseEvent> _followers =
-      FirebaseDatabase.instance.ref('followers/${widget.uid}').onValue;
-  late final Stream<DatabaseEvent> _following =
-      FirebaseDatabase.instance.ref('following/${widget.uid}').onValue;
+  late final Stream<Object?> _followers =
+      LocalStore.watch('followers/${widget.uid}');
+  late final Stream<Object?> _following =
+      LocalStore.watch('following/${widget.uid}');
 
   @override
   Widget build(BuildContext context) {
-    return StreamBuilder<DatabaseEvent>(
+    return StreamBuilder<Object?>(
       stream: _followers,
-      builder: (context, a) => StreamBuilder<DatabaseEvent>(
+      builder: (context, a) => StreamBuilder<Object?>(
         stream: _following,
         builder: (context, b) {
           if (a.hasError || b.hasError) {
             return const Center(child: Text(_hiddenText));
           }
-          if (!a.hasData || !b.hasData) {
+          if (a.connectionState != ConnectionState.active ||
+              b.connectionState != ConnectionState.active) {
             return const Center(child: CircularProgressIndicator());
           }
-          final followers = _uidsOf(a.data!).toSet();
-          final friends =
-              _uidsOf(b.data!).where(followers.contains).toList();
+          final followers = _uidsOf(a.data).toSet();
+          final friends = _uidsOf(b.data).where(followers.contains).toList();
           if (friends.isEmpty) {
             return const Center(child: Text('لا يوجد أصدقاء بعد'));
           }

@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_database/firebase_database.dart';
+import '../data/local_store.dart';
 import 'package:flutter/material.dart';
 
 /// نظام الستريك (على طريقة تيك توك) للمحادثات الخاصة والجروبات.
@@ -39,7 +40,7 @@ class StreakClock {
   static void ensure() {
     if (_started) return;
     _started = true;
-    FirebaseDatabase.instance.ref('.info/serverTimeOffset').onValue.listen((e) {
+    FirebaseDatabase.instance.ref('.info/serverTimeOffset').onSaved.listen((e) {
       final v = e.snapshot.value;
       if (v is num) _offset = v.toInt();
     }, onError: (_) {});
@@ -211,9 +212,9 @@ class StreakBadge extends StatefulWidget {
 
 class _StreakBadgeState extends State<StreakBadge> {
   late final Stream<DatabaseEvent> _allowStream =
-      FirebaseDatabase.instance.ref(streakAllowPath(widget.chatId)).onValue;
+      FirebaseDatabase.instance.ref(streakAllowPath(widget.chatId)).onSaved;
   late final Stream<DatabaseEvent> _stream =
-      FirebaseDatabase.instance.ref('chat_streaks/${widget.chatId}').onValue;
+      FirebaseDatabase.instance.ref('chat_streaks/${widget.chatId}').onSaved;
   Timer? _timer;
 
   @override

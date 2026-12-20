@@ -1,5 +1,6 @@
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_database/firebase_database.dart';
+import '../data/local_store.dart';
 import 'package:flutter/material.dart';
 import 'profile_widgets.dart';
 
@@ -86,7 +87,7 @@ class AchievementsCard extends StatefulWidget {
 
 class _AchievementsCardState extends State<AchievementsCard> {
   late final Stream<DatabaseEvent> _stream =
-      FirebaseDatabase.instance.ref('achievements/${widget.uid}').onValue;
+      FirebaseDatabase.instance.ref('achievements/${widget.uid}').onSaved;
 
   bool get _isMe => widget.uid == _me;
 

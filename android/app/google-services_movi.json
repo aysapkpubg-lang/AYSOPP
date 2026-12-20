@@ -1,0 +1,40 @@
+{
+  "project_info": {
+    "project_number": "999472017372",
+    "firebase_url": "https://aysopp-fc492-default-rtdb.europe-west1.firebasedatabase.app",
+    "project_id": "aysopp-fc492",
+    "storage_bucket": "aysopp-fc492.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:999472017372:android:71a6b68b2b7d27e4226919",
+        "android_client_info": {
+          "package_name": "com.aysopp"
+        }
+      },
+      "oauth_client": [
+        {
+          "client_id": "999472017372-a5flscb2mmart8h2hmq9k6bja7d57fo9.apps.googleusercontent.com",
+          "client_type": 3
+        }
+      ],
+      "api_key": [
+        {
+          "current_key": "AIzaSyBKdrrLCacaKKMaMkY8QAxApZRTjUJTdi8"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": [
+            {
+              "client_id": "999472017372-a5flscb2mmart8h2hmq9k6bja7d57fo9.apps.googleusercontent.com",
+              "client_type": 3
+            }
+          ]
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

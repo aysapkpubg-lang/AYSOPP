@@ -1,15 +1,30 @@
-import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter_bloc/flutter_bloc.dart';
+
+import '../blocs/phone_login/phone_login_cubit.dart';
+import '../blocs/phone_login/phone_login_state.dart';
 
 // تسجيل الدخول برقم الهاتف: إدخال الرقم ثم رمز التحقق المرسل عبر SMS
-class PhoneLoginScreen extends StatefulWidget {
+class PhoneLoginScreen extends StatelessWidget {
   const PhoneLoginScreen({super.key});
 
   @override
-  State<PhoneLoginScreen> createState() => _PhoneLoginScreenState();
+  Widget build(BuildContext context) {
+    return BlocProvider(
+      create: (_) => PhoneLoginCubit(),
+      child: const _PhoneLoginView(),
+    );
+  }
 }
 
-class _PhoneLoginScreenState extends State<PhoneLoginScreen> {
+class _PhoneLoginView extends StatefulWidget {
+  const _PhoneLoginView();
+
+  @override
+  State<_PhoneLoginView> createState() => _PhoneLoginViewState();
+}
+
+class _PhoneLoginViewState extends State<_PhoneLoginView> {
   static const _bgTop = Color(0xFF071C33);
   static const _bgBottom = Color(0xFF0D3560);
   static const _accent = Color(0xFF2F7FD1);
@@ -17,8 +32,6 @@ class _PhoneLoginScreenState extends State<PhoneLoginScreen> {
 
   final _phone = TextEditingController();
   final _code = TextEditingController();
-  String? _verificationId;
-  bool _loading = false;
 
   @override
   void dispose() {
@@ -27,8 +40,7 @@ class _PhoneLoginScreenState extends State<PhoneLoginScreen> {
     super.dispose();
   }
 
-  void _showError(String message) {
-    if (!mounted) return;
+  void _showMessage(String message) {
     ScaffoldMessenger.of(context)
       ..hideCurrentSnackBar()
       ..showSnackBar(SnackBar(
@@ -38,86 +50,20 @@ class _PhoneLoginScreenState extends State<PhoneLoginScreen> {
       ));
   }
 
-  String _authMessage(FirebaseAuthException e) {
-    switch (e.code) {
-      case 'invalid-phone-number':
-        return 'رقم الهاتف غير صالح، اكتبه بصيغة دولية مثل +966500000000';
-      case 'too-many-requests':
-        return 'تم إرسال طلبات كثيرة، انتظر قليلاً ثم حاول مجدداً';
-      case 'invalid-verification-code':
-        return 'رمز التحقق غير صحيح';
-      case 'session-expired':
-        return 'انتهت صلاحية الرمز، اطلب رمزاً جديداً';
-      default:
-        return e.message ?? 'حدث خطأ';
-    }
-  }
-
-  Future<void> _sendCode() async {
-    if (_loading) return;
-    final phone = _phone.text.trim();
-    if (!phone.startsWith('+') || phone.length < 8) {
-      _showError('اكتب الرقم بصيغة دولية تبدأ بـ + ورمز الدولة');
-      return;
-    }
+  void _sendCode() {
+    final cubit = context.read<PhoneLoginCubit>();
+    if (cubit.state.loading) return;
     FocusScope.of(context).unfocus();
-    setState(() => _loading = true);
-    try {
-      await FirebaseAuth.instance.verifyPhoneNumber(
-        phoneNumber: phone,
-        verificationCompleted: (credential) async {
-          // بعض أجهزة أندرويد تستقبل الرمز تلقائياً وتكمل الدخول
-          await FirebaseAuth.instance.signInWithCredential(credential);
-          if (mounted) Navigator.of(context).pop();
-        },
-        verificationFailed: (e) {
-          if (mounted) setState(() => _loading = false);
-          _showError(_authMessage(e));
-        },
-        codeSent: (verificationId, _) {
-          if (!mounted) return;
-          setState(() {
-            _verificationId = verificationId;
-            _loading = false;
-          });
-          _showError('تم إرسال رمز التحقق إلى هاتفك');
-        },
-        codeAutoRetrievalTimeout: (verificationId) {
-          _verificationId = verificationId;
-        },
-      );
-    } on FirebaseAuthException catch (e) {
-      _showError(_authMessage(e));
-    } catch (e) {
-      _showError('حدث خطأ غير متوقع: $e');
-    } finally {
-      if (mounted) setState(() => _loading = false);
-    }
+    cubit.sendCode(_phone.text);
   }
 
-  Future<void> _verifyCode() async {
-    if (_loading || _verificationId == null) return;
-    final code = _code.text.trim();
-    if (code.length < 6) {
-      _showError('أدخل رمز التحقق المكون من 6 أرقام');
-      return;
-    }
-    setState(() => _loading = true);
-    try {
-      final credential = PhoneAuthProvider.credential(
-        verificationId: _verificationId!,
-        smsCode: code,
-      );
-      await FirebaseAuth.instance.signInWithCredential(credential);
-      // AuthGate يكمل الباقي تلقائياً عند تغيّر حالة الدخول
-      if (mounted) Navigator.of(context).pop();
-    } on FirebaseAuthException catch (e) {
-      _showError(_authMessage(e));
-    } catch (e) {
-      _showError('حدث خطأ غير متوقع: $e');
-    } finally {
-      if (mounted) setState(() => _loading = false);
-    }
+  void _verifyCode() {
+    context.read<PhoneLoginCubit>().verifyCode(_code.text);
+  }
+
+  void _changeNumber() {
+    _code.clear();
+    context.read<PhoneLoginCubit>().changeNumber();
   }
 
   InputDecoration _decoration(String label, IconData icon, {String? helper}) {
@@ -141,9 +87,9 @@ class _PhoneLoginScreenState extends State<PhoneLoginScreen> {
     );
   }
 
-  Widget _button(String label, VoidCallback? onTap) {
+  Widget _button(String label, bool loading, VoidCallback onTap) {
     return Opacity(
-      opacity: _loading ? 0.85 : 1,
+      opacity: loading ? 0.85 : 1,
       child: Container(
         height: 54,
         decoration: BoxDecoration(
@@ -158,9 +104,9 @@ class _PhoneLoginScreenState extends State<PhoneLoginScreen> {
           color: Colors.transparent,
           child: InkWell(
             borderRadius: BorderRadius.circular(16),
-            onTap: _loading ? null : onTap,
+            onTap: loading ? null : onTap,
             child: Center(
-              child: _loading
+              child: loading
                   ? const SizedBox(
                       width: 24,
                       height: 24,
@@ -186,7 +132,26 @@ class _PhoneLoginScreenState extends State<PhoneLoginScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final codeSent = _verificationId != null;
+    return MultiBlocListener(
+      listeners: [
+        BlocListener<PhoneLoginCubit, PhoneLoginState>(
+          listenWhen: (a, b) => a.notice != b.notice && b.notice != null,
+          listener: (_, state) => _showMessage(state.notice!.message),
+        ),
+        BlocListener<PhoneLoginCubit, PhoneLoginState>(
+          listenWhen: (a, b) => !a.signedIn && b.signedIn,
+          listener: (context, _) => Navigator.of(context).pop(),
+        ),
+      ],
+      child: BlocBuilder<PhoneLoginCubit, PhoneLoginState>(
+        builder: (context, state) => _page(state),
+      ),
+    );
+  }
+
+  Widget _page(PhoneLoginState state) {
+    final codeSent = state.codeSent;
+    final loading = state.loading;
     return Directionality(
       textDirection: TextDirection.rtl,
       child: Scaffold(
@@ -234,7 +199,7 @@ class _PhoneLoginScreenState extends State<PhoneLoginScreen> {
                         if (!codeSent)
                           TextField(
                             controller: _phone,
-                            enabled: !_loading,
+                            enabled: !loading,
                             keyboardType: TextInputType.phone,
                             textDirection: TextDirection.ltr,
                             textAlign: TextAlign.left,
@@ -248,7 +213,7 @@ class _PhoneLoginScreenState extends State<PhoneLoginScreen> {
                         else
                           TextField(
                             controller: _code,
-                            enabled: !_loading,
+                            enabled: !loading,
                             keyboardType: TextInputType.number,
                             textDirection: TextDirection.ltr,
                             textAlign: TextAlign.left,
@@ -262,16 +227,12 @@ class _PhoneLoginScreenState extends State<PhoneLoginScreen> {
                         const SizedBox(height: 24),
                         _button(
                           codeSent ? 'تحقق ودخول' : 'إرسال الرمز',
+                          loading,
                           codeSent ? _verifyCode : _sendCode,
                         ),
                         if (codeSent)
                           TextButton(
-                            onPressed: _loading
-                                ? null
-                                : () => setState(() {
-                                      _verificationId = null;
-                                      _code.clear();
-                                    }),
+                            onPressed: loading ? null : _changeNumber,
                             style: TextButton.styleFrom(
                               foregroundColor: const Color(0xFF7DB8F5),
                             ),

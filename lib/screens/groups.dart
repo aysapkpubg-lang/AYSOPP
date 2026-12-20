@@ -4,6 +4,7 @@ import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_database/firebase_database.dart';
 import 'package:flutter/material.dart';
 import 'avatar_service.dart';
+import '../data/local_store.dart';
 import 'group_categories.dart';
 import 'drafts.dart';
 import 'unread.dart';
@@ -505,15 +506,12 @@ class GroupAvatar extends StatefulWidget {
 }
 
 class _GroupAvatarState extends State<GroupAvatar> {
-  // آخر صورة معروفة لكل جروب: تظهر فوراً عند إعادة بناء الشريط العلوي
-  // (مثل الرجوع من وضع تحديد الرسائل) بدل الانتظار لوصول أول حدث
-  static final Map<String, String?> _lastValue = {};
+  Stream<Object?>? _stream;
 
-  Stream<DatabaseEvent>? _stream;
-
-  Stream<DatabaseEvent>? _open(String? gid) => (gid == null || gid.isEmpty)
+  // صورة الجروب محفوظة على الجهاز وتظهر فوراً
+  Stream<Object?>? _open(String? gid) => (gid == null || gid.isEmpty)
       ? null
-      : FirebaseDatabase.instance.ref('group_avatars/$gid').onValue;
+      : LocalStore.watch('group_avatars/$gid');
 
   @override
   void initState() {
@@ -544,18 +542,13 @@ class _GroupAvatarState extends State<GroupAvatar> {
     final stream = _stream;
     if (stream == null) return _icon(context);
     final gid = widget.gid!;
-    return StreamBuilder<DatabaseEvent>(
+    return StreamBuilder<Object?>(
       stream: stream,
       builder: (context, snap) {
-        String? value;
-        if (snap.hasData) {
-          final v = snap.data!.snapshot.value;
-          value = v is String ? v : null;
-          _lastValue[gid] = value;
-        } else {
-          value = _lastValue[gid];
-        }
-        final image = avatarProvider(value);
+        final v = snap.connectionState == ConnectionState.active
+            ? snap.data
+            : LocalStore.peek('group_avatars/$gid');
+        final image = avatarProvider(v is String ? v : null);
         if (image == null) return _icon(context);
         return CircleAvatar(radius: widget.radius, backgroundImage: image);
       },
@@ -574,15 +567,17 @@ class GroupLiveTile extends StatefulWidget {
 }
 
 class _GroupLiveTileState extends State<GroupLiveTile> {
-  late final Stream<DatabaseEvent> _stream =
-      FirebaseDatabase.instance.ref('groups/${widget.gid}').onValue;
+  late final Stream<Object?> _stream =
+      LocalStore.watch('groups/${widget.gid}');
 
   @override
   Widget build(BuildContext context) {
-    return StreamBuilder<DatabaseEvent>(
+    return StreamBuilder<Object?>(
       stream: _stream,
       builder: (context, snap) {
-        final v = snap.data?.snapshot.value;
+        final v = snap.connectionState == ConnectionState.active
+            ? snap.data
+            : LocalStore.peek('groups/${widget.gid}');
         if (v == null) return const SizedBox.shrink();
         return GroupTile(group: GroupInfo.fromValue(widget.gid, v));
       },
@@ -623,12 +618,12 @@ class GroupTile extends StatelessWidget {
         builder: (context, dSnap) {
           final dv = dSnap.data?.snapshot.value;
           final draft = dv is Map && dv['text'] is String ? dv['text'] as String : '';
-          return StreamBuilder<DatabaseEvent>(
-            stream:
-                FirebaseDatabase.instance.ref('group_members/${group.id}').onValue,
+          return StreamBuilder<Object?>(
+            stream: LocalStore.watch('group_members/${group.id}'),
             builder: (context, snap) {
               if (draft.trim().isNotEmpty) return draftLine(draft);
-              final v = snap.data?.snapshot.value;
+              final v = snap.data ??
+                  LocalStore.peek('group_members/${group.id}');
               final count = v is Map ? v.length : 0;
               return Text('$count عضو', style: const TextStyle(fontSize: 12));
             },

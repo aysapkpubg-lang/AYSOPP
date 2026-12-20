@@ -1,4 +1,5 @@
 import 'package:firebase_database/firebase_database.dart';
+import '../data/local_store.dart';
 import 'package:flutter/material.dart';
 import 'pm_chat.dart';
 import 'pm_chat_screen.dart';
@@ -147,7 +148,7 @@ class _PmChatList extends StatelessWidget {
   Widget build(BuildContext context) {
     final hint = Theme.of(context).hintColor;
     return StreamBuilder<DatabaseEvent>(
-      stream: pmUserChatsRef(myUid).onValue,
+      stream: pmUserChatsRef(myUid).onSaved,
       builder: (context, snap) {
         if (snap.hasError) {
           return Center(

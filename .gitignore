@@ -9,3 +9,6 @@ local.properties
 *.jks
 *.keystore
 .DS_Store
+
+# إعدادات Blomp تحتوي على مفتاح سري
+lib/config/blomp_config.dart

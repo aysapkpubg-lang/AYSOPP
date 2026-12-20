@@ -1,5 +1,6 @@
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_database/firebase_database.dart';
+import '../data/local_store.dart';
 import 'package:flutter/material.dart';
 
 import 'engraved_avatar_frame.dart';
@@ -75,14 +76,14 @@ class FramesScreen extends StatelessWidget {
       child: Scaffold(
         appBar: AppBar(title: const Text('إطارات الصورة')),
         body: StreamBuilder<DatabaseEvent>(
-          stream: grantsRef.onValue,
+          stream: grantsRef.onSaved,
           builder: (context, gSnap) {
             // الإطارات الممنوحة من المشرف لهذا الحساب
             final g = gSnap.data?.snapshot.value;
             bool granted(String id) => g is Map && g[id] == true;
 
             return StreamBuilder<DatabaseEvent>(
-              stream: frameRef.onValue,
+              stream: frameRef.onSaved,
               builder: (context, fSnap) {
                 final active = fSnap.data?.snapshot.value as String?;
 

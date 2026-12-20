@@ -12,17 +12,22 @@ dependencies:
     sdk: flutter
 
   cupertino_icons: ^1.0.8
+  flutter_bloc: ^9.1.1
 
-  firebase_core: ^3.6.0
-  firebase_auth: ^5.3.1
+  firebase_core: 3.6.0
+  firebase_auth: 5.3.1
   google_sign_in: ^6.2.2
-  firebase_database: ^11.1.4
+  firebase_database: 11.1.4
   image_picker: 1.0.7
   google_fonts: ^6.2.1
   package_info_plus: ^8.0.2
   url_launcher: ^6.3.0
   http: ^1.2.2
   path_provider: ^2.1.5
+
+  # تخزين محلي. مثبّتة: الإصدارات الأحدث تعتمد على build hooks
+  drift: 2.31.0
+  sqlite3_flutter_libs: 0.5.24
 
   cryptography: ^2.7.0
   flutter_secure_storage: ^9.2.4
@@ -36,10 +41,17 @@ dependencies:
   flutter_slidable: ^4.0.3
   scrollable_positioned_list: ^0.3.8
 
+  # تحميل الرسائل على دفعات عند الوصول لأعلى المحادثة
+  infinite_scroll_pagination: ^4.0.0
+
+  # مشغّل فيديو ميفو. الإصدار الأندرويد مثبّت على نسخة أقدم تعمل مع Media3 دون AGP 9
+  video_player: ^2.9.0
+
 # نسخة لا تحتاج مكتبة jni (بناء C) التي يصعب بناؤها على الهاتف
 dependency_overrides:
   path_provider_android: 2.2.17
   image_picker_android: 0.8.12+18
+  video_player_android: 2.7.9
 
 
 flutter:

@@ -67,7 +67,7 @@ class NameWithBadge extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final showTier = tier >= 1 && !badgeHidden;
+    // شارة الباقة أُلغيت: تظهر علامة التوثيق فقط للموثقين
     return Row(
       mainAxisSize: MainAxisSize.min,
       children: [
@@ -80,10 +80,7 @@ class NameWithBadge extends StatelessWidget {
             overflow: TextOverflow.ellipsis,
           ),
         ),
-        if (showTier) ...[
-          const SizedBox(width: 4),
-          TierBadge(tier: tier, size: badgeSize),
-        ] else if (verified) ...[
+        if (verified) ...[
           const SizedBox(width: 4),
           VerifiedBadge(size: badgeSize),
         ],

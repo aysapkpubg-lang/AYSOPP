@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_database/firebase_database.dart';
+import '../data/local_store.dart';
 import 'package:flutter/material.dart';
 
 import 'groups.dart';
@@ -128,7 +129,7 @@ class AddPrivacyTile extends StatelessWidget {
   Widget build(BuildContext context) {
     final me = _myUid();
     return StreamBuilder<DatabaseEvent>(
-      stream: FirebaseDatabase.instance.ref('group_add_privacy/$me').onValue,
+      stream: FirebaseDatabase.instance.ref('group_add_privacy/$me').onSaved,
       builder: (context, snap) {
         final v = snap.data?.snapshot.value;
         final current = v is String ? v : kAddEveryone;
@@ -190,7 +191,7 @@ class _GroupInvitesSectionState extends State<GroupInvitesSection> {
     super.initState();
     _sub = FirebaseDatabase.instance
         .ref('group_invites/${_myUid()}')
-        .onValue
+        .onSaved
         .listen((e) {
       final v = e.snapshot.value;
       final list = <MapEntry<String, String>>[];

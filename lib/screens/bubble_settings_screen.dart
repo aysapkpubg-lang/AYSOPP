@@ -1,5 +1,6 @@
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_database/firebase_database.dart';
+import '../data/local_store.dart';
 import 'package:flutter/material.dart';
 import 'bubble_styles.dart';
 import 'verified_bubble.dart';
@@ -130,7 +131,7 @@ class BubbleSettingsScreen extends StatelessWidget {
       child: Scaffold(
         appBar: AppBar(title: const Text('فقاعات دردشة')),
         body: StreamBuilder<DatabaseEvent>(
-          stream: ref.onValue,
+          stream: ref.onSaved,
           builder: (context, snapshot) {
             // المفتاح المحفوظ هو المظهر النشط الوحيد، فلا يمكن تفعيل أكثر من واحد
             final active = snapshot.data?.snapshot.value as String?;
@@ -157,12 +158,12 @@ class BubbleSettingsScreen extends StatelessWidget {
                 );
 
             return StreamBuilder<DatabaseEvent>(
-              stream: verifiedRef.onValue,
+              stream: verifiedRef.onSaved,
               builder: (context, vSnap) {
                 final isVerified = vSnap.data?.snapshot.value == true;
 
                 return StreamBuilder<DatabaseEvent>(
-                      stream: grantsRef.onValue,
+                      stream: grantsRef.onSaved,
                       builder: (context, gSnap) {
                         // الفقاعات الفاخرة الممنوحة يدوياً لهذا الحساب
                         final granted = <String>{};
