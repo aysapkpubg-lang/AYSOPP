@@ -60,6 +60,9 @@ class _MivoNotificationsTabState extends State<MivoNotificationsTab> {
       for (final n in list) {
         _loadProfile(n.fromUid);
       }
+    }, onError: (_) {
+      // تعذرت القراءة: لا يبقى التحميل دون نهاية
+      if (mounted) setState(() => _items ??= const []);
     });
   }
 
@@ -84,6 +87,9 @@ class _MivoNotificationsTabState extends State<MivoNotificationsTab> {
     super.dispose();
   }
 
+  // 0 = الكل، 1 = الإعجابات، 2 = التعليقات
+  int _filter = 0;
+
   @override
   Widget build(BuildContext context) {
     final items = _items;
@@ -94,20 +100,111 @@ class _MivoNotificationsTabState extends State<MivoNotificationsTab> {
         surfaceTintColor: Colors.transparent,
         foregroundColor: Colors.white,
         elevation: 0,
-        title: const Text('الإشعارات', style: TextStyle(fontWeight: FontWeight.w700)),
+        centerTitle: true,
+        title: const Text('الإشعارات',
+            style: TextStyle(fontSize: 17, fontWeight: FontWeight.w800)),
       ),
-      body: items == null
-          ? const Center(child: CircularProgressIndicator(color: Colors.white))
-          : items.isEmpty
-              ? const _EmptyNotices()
-              : ListView.builder(
-                  padding: const EdgeInsets.symmetric(vertical: 8),
-                  itemCount: items.length,
-                  itemBuilder: (_, i) => _NoticeTile(
-                    notice: items[i],
-                    profile: _profiles[items[i].fromUid],
+      body: Column(
+        children: [
+          _filters(),
+          Expanded(
+            child: AnimatedSwitcher(
+              duration: const Duration(milliseconds: 220),
+              child: items == null
+                  ? const _LoadingNotices()
+                  : _list(items),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _filters() {
+    const labels = ['الكل', 'الإعجابات', 'التعليقات'];
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(12, 2, 12, 8),
+      child: Row(
+        textDirection: TextDirection.rtl,
+        children: [
+          for (var i = 0; i < labels.length; i++)
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 4),
+              child: GestureDetector(
+                onTap: () => setState(() => _filter = i),
+                child: AnimatedContainer(
+                  duration: const Duration(milliseconds: 180),
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+                  decoration: BoxDecoration(
+                    color:
+                        _filter == i ? Colors.white : const Color(0xFF161616),
+                    borderRadius: BorderRadius.circular(20),
+                  ),
+                  child: Text(
+                    labels[i],
+                    style: TextStyle(
+                      color: _filter == i ? Colors.black : Colors.white70,
+                      fontSize: 13,
+                      fontWeight: FontWeight.w700,
+                    ),
                   ),
                 ),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+
+  Widget _list(List<_MivoNotice> all) {
+    final items = all.where((n) {
+      if (_filter == 0) return true;
+      final isComment = n.type == 'comment' || n.type == 'reply';
+      return _filter == 2 ? isComment : !isComment;
+    }).toList();
+    if (items.isEmpty) return _EmptyNotices(key: ValueKey('empty$_filter'));
+    return ListView.builder(
+      key: ValueKey('list$_filter'),
+      padding: const EdgeInsets.only(bottom: 12),
+      itemCount: items.length,
+      // يحافظ على حالة كل إشعار (مثل رد قيد الكتابة) عند وصول إشعار جديد
+      findChildIndexCallback: (key) {
+        final index =
+            items.indexWhere((n) => key == ValueKey<String>(n.id));
+        return index < 0 ? null : index;
+      },
+      itemBuilder: (_, i) {
+        final n = items[i];
+        final section = _section(n.time);
+        final showHeader = i == 0 || _section(items[i - 1].time) != section;
+        return Column(
+          key: ValueKey<String>(n.id),
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            if (showHeader)
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
+                child: Text(
+                  section,
+                  textDirection: TextDirection.rtl,
+                  style: const TextStyle(
+                    color: Colors.white54,
+                    fontSize: 13,
+                    fontWeight: FontWeight.w800,
+                  ),
+                ),
+              )
+            else
+              const SizedBox.shrink(),
+            _NoticeTile(
+              key: const ValueKey('tile'),
+              notice: n,
+              profile: _profiles[n.fromUid],
+            ),
+          ],
+        );
+      },
     );
   }
 }
@@ -146,7 +243,7 @@ class _MivoNotice {
 }
 
 class _NoticeTile extends StatefulWidget {
-  const _NoticeTile({required this.notice, required this.profile});
+  const _NoticeTile({super.key, required this.notice, required this.profile});
 
   final _MivoNotice notice;
   final MivoProfile? profile;
@@ -276,75 +373,87 @@ class _NoticeTileState extends State<_NoticeTile> {
             Row(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                MivoAvatar(profile: profile, radius: 22),
+                // صورة المرسل مع شارة صغيرة توضح نوع الإشعار
+                Stack(
+                  clipBehavior: Clip.none,
+                  children: [
+                    MivoAvatar(profile: profile, radius: 24),
+                    Positioned(
+                      right: -3,
+                      bottom: -3,
+                      child: Container(
+                        padding: const EdgeInsets.all(3),
+                        decoration: BoxDecoration(
+                          color: isComment || isReply
+                              ? const Color(0xFF2D8CFF)
+                              : const Color(0xFFFF2D55),
+                          shape: BoxShape.circle,
+                          border: Border.all(color: Colors.black, width: 2),
+                        ),
+                        child: Icon(
+                          isReply
+                              ? Icons.reply_rounded
+                              : isComment
+                                  ? Icons.mode_comment_rounded
+                                  : Icons.favorite_rounded,
+                          color: Colors.white,
+                          size: 10,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
                 const SizedBox(width: 12),
                 Expanded(
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      RichText(
+                      Text(
+                        name,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          color: Colors.white,
+                          fontWeight: FontWeight.w800,
+                          fontSize: 14,
+                        ),
+                      ),
+                      const SizedBox(height: 2),
+                      Text(
+                        detail.isEmpty ? action : '$action $detail',
+                        textDirection: TextDirection.rtl,
                         maxLines: 2,
                         overflow: TextOverflow.ellipsis,
-                        text: TextSpan(
-                          style: const TextStyle(
-                              color: Colors.white, fontSize: 14, height: 1.35),
-                          children: [
-                            TextSpan(
-                              text: name,
-                              style: const TextStyle(fontWeight: FontWeight.w700),
-                            ),
-                            TextSpan(text: '  $action'),
-                            if (detail.isNotEmpty)
-                              TextSpan(
-                                text: ' $detail',
-                                style: const TextStyle(color: Colors.white70),
-                              ),
-                          ],
-                        ),
+                        style: const TextStyle(
+                            color: Colors.white70, fontSize: 13, height: 1.4),
                       ),
                       const SizedBox(height: 3),
                       Text(
                         _formatTime(_n.time),
-                        style: const TextStyle(color: Colors.white38, fontSize: 12),
+                        textDirection: TextDirection.rtl,
+                        style: const TextStyle(
+                            color: Colors.white38, fontSize: 12),
                       ),
                       if (_isCommentLike) ...[
-                        const SizedBox(height: 6),
+                        const SizedBox(height: 8),
                         Row(
                           children: [
-                            GestureDetector(
-                              onTap: () => setState(() => _replying = !_replying),
-                              child: const Text(
-                                'رد',
-                                style: TextStyle(
-                                  color: Colors.white54,
-                                  fontWeight: FontWeight.w700,
-                                  fontSize: 12,
-                                ),
-                              ),
+                            _pill(
+                              icon: Icons.reply_rounded,
+                              label: 'رد',
+                              onTap: () =>
+                                  setState(() => _replying = !_replying),
                             ),
-                            const SizedBox(width: 20),
-                            GestureDetector(
+                            const SizedBox(width: 8),
+                            _pill(
+                              icon: liked
+                                  ? Icons.favorite_rounded
+                                  : Icons.favorite_border_rounded,
+                              iconColor: liked
+                                  ? const Color(0xFFFF2D55)
+                                  : Colors.white70,
+                              label: '${_likers.length}',
                               onTap: _toggleLike,
-                              behavior: HitTestBehavior.opaque,
-                              child: Row(
-                                children: [
-                                  Icon(
-                                    liked
-                                        ? Icons.favorite_rounded
-                                        : Icons.favorite_border_rounded,
-                                    color: liked ? Colors.redAccent : Colors.white54,
-                                    size: 16,
-                                  ),
-                                  const SizedBox(width: 4),
-                                  Text(
-                                    '${_likers.length}',
-                                    style: const TextStyle(
-                                      color: Colors.white54,
-                                      fontSize: 12,
-                                    ),
-                                  ),
-                                ],
-                              ),
                             ),
                           ],
                         ),
@@ -355,10 +464,10 @@ class _NoticeTileState extends State<_NoticeTile> {
                 const SizedBox(width: 10),
                 // غلاف الفيديو على اليمين، كما في تيك توك
                 ClipRRect(
-                  borderRadius: BorderRadius.circular(6),
+                  borderRadius: BorderRadius.circular(10),
                   child: Container(
-                    width: 44,
-                    height: 58,
+                    width: 48,
+                    height: 64,
                     color: Colors.white12,
                     child: _n.videoId.isEmpty
                         ? const Icon(Icons.play_circle_outline_rounded,
@@ -368,8 +477,49 @@ class _NoticeTileState extends State<_NoticeTile> {
                 ),
               ],
             ),
-            if (_replying) _replyBox(),
+            AnimatedSize(
+              duration: const Duration(milliseconds: 200),
+              curve: Curves.easeOut,
+              alignment: Alignment.topCenter,
+              child: _replying
+                  ? _replyBox()
+                  : const SizedBox(width: double.infinity),
+            ),
           ],
+        ),
+      ),
+    );
+  }
+
+  Widget _pill({
+    required IconData icon,
+    required String label,
+    required VoidCallback onTap,
+    Color iconColor = Colors.white70,
+  }) {
+    return Material(
+      color: const Color(0xFF161616),
+      borderRadius: BorderRadius.circular(16),
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        onTap: onTap,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 7),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(icon, color: iconColor, size: 16),
+              const SizedBox(width: 6),
+              Text(
+                label,
+                style: const TextStyle(
+                  color: Colors.white70,
+                  fontSize: 12,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+            ],
+          ),
         ),
       ),
     );
@@ -419,19 +569,37 @@ class _NoticeTileState extends State<_NoticeTile> {
 }
 
 class _EmptyNotices extends StatelessWidget {
-  const _EmptyNotices();
+  const _EmptyNotices({super.key});
 
   @override
   Widget build(BuildContext context) {
-    return const Center(
+    return Center(
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
-          Icon(Icons.notifications_none_rounded, size: 56, color: Colors.white38),
-          SizedBox(height: 12),
-          Text(
+          Container(
+            width: 92,
+            height: 92,
+            decoration: const BoxDecoration(
+              color: Color(0xFF161616),
+              shape: BoxShape.circle,
+            ),
+            child: const Icon(Icons.notifications_none_rounded,
+                size: 44, color: Colors.white70),
+          ),
+          const SizedBox(height: 16),
+          const Text(
             'لا توجد إشعارات بعد',
-            style: TextStyle(color: Colors.white70, fontSize: 15),
+            style: TextStyle(
+                color: Colors.white,
+                fontSize: 16,
+                fontWeight: FontWeight.w800),
+          ),
+          const SizedBox(height: 6),
+          const Text(
+            'ستظهر هنا الإعجابات والتعليقات',
+            textDirection: TextDirection.rtl,
+            style: TextStyle(color: Colors.white54, fontSize: 13),
           ),
         ],
       ),
@@ -439,9 +607,86 @@ class _EmptyNotices extends StatelessWidget {
   }
 }
 
+/// هيكل تحميل نابض بشكل الإشعارات بدل دائرة التحميل.
+class _LoadingNotices extends StatefulWidget {
+  const _LoadingNotices();
+
+  @override
+  State<_LoadingNotices> createState() => _LoadingNoticesState();
+}
+
+class _LoadingNoticesState extends State<_LoadingNotices>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _pulse = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 800),
+  )..repeat(reverse: true);
+
+  @override
+  void dispose() {
+    _pulse.dispose();
+    super.dispose();
+  }
+
+  Widget _box(double width, double height, [double radius = 6]) => Container(
+        width: width,
+        height: height,
+        decoration: BoxDecoration(
+          color: Colors.white12,
+          borderRadius: BorderRadius.circular(radius),
+        ),
+      );
+
+  @override
+  Widget build(BuildContext context) {
+    return FadeTransition(
+      opacity: Tween<double>(begin: 0.4, end: 1).animate(_pulse),
+      child: ListView.builder(
+        physics: const NeverScrollableScrollPhysics(),
+        itemCount: 7,
+        itemBuilder: (_, __) => Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+          child: Row(
+            children: [
+              _box(48, 48, 24),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    _box(120, 12),
+                    const SizedBox(height: 8),
+                    _box(180, 10),
+                  ],
+                ),
+              ),
+              _box(48, 64, 10),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// قسم الإشعار حسب تاريخه.
+String _section(int ms) {
+  final now = DateTime.now();
+  final today = DateTime(now.year, now.month, now.day);
+  final d = DateTime.fromMillisecondsSinceEpoch(ms);
+  if (!d.isBefore(today)) return 'اليوم';
+  if (d.isAfter(today.subtract(const Duration(days: 7)))) return 'هذا الأسبوع';
+  return 'أقدم';
+}
+
+/// وقت نسبي مختصر، والتاريخ الكامل لما هو أقدم من أسبوع.
 String _formatTime(int ms) {
   if (ms <= 0) return '';
   final d = DateTime.fromMillisecondsSinceEpoch(ms).toLocal();
-  String two(int n) => n.toString().padLeft(2, '0');
-  return '${two(d.day)}/${two(d.month)}/${d.year}  ${two(d.hour)}:${two(d.minute)}';
+  final diff = DateTime.now().difference(d);
+  if (diff.inMinutes < 1) return 'الآن';
+  if (diff.inMinutes < 60) return 'منذ ${diff.inMinutes} د';
+  if (diff.inHours < 24) return 'منذ ${diff.inHours} س';
+  if (diff.inDays < 7) return 'منذ ${diff.inDays} ي';
+  return '${d.day}/${d.month}/${d.year}';
 }

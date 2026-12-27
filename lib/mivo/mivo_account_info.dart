@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:firebase_database/firebase_database.dart';
 import 'package:flutter/material.dart';
 
@@ -85,7 +87,7 @@ class MivoAccountInfo extends StatelessWidget {
       future: MivoFirebase.init(),
       builder: (context, initSnap) {
         if (initSnap.connectionState != ConnectionState.done) {
-          return const SizedBox(height: 60);
+          return const SizedBox(height: 240); // يمنع قفزة المحتوى
         }
         final targetUid = uid ?? MivoFirebase.currentUid;
         if (targetUid == null) return const SizedBox.shrink();
@@ -103,23 +105,47 @@ class MivoAccountInfo extends StatelessWidget {
                 ? (data['avatarUpdatedAt'] as num).toInt()
                 : null;
             return Padding(
-              padding: const EdgeInsets.symmetric(vertical: 12),
+              padding: const EdgeInsets.only(top: 8, bottom: 14),
               child: Column(
                 children: [
-                  MivoAvatarView(
-                    name: name,
-                    avatarKey: avatarKey,
-                    avatarUpdatedAt: avatarUpdatedAt,
-                    radius: 40,
+                  // حلقة متدرجة خفيفة حول الصورة
+                  Container(
+                    padding: const EdgeInsets.all(3),
+                    decoration: const BoxDecoration(
+                      shape: BoxShape.circle,
+                      gradient: LinearGradient(
+                        begin: Alignment.topLeft,
+                        end: Alignment.bottomRight,
+                        colors: [Colors.white, Color(0xFF444444)],
+                      ),
+                    ),
+                    child: Container(
+                      padding: const EdgeInsets.all(3),
+                      decoration: const BoxDecoration(
+                        shape: BoxShape.circle,
+                        color: Colors.black,
+                      ),
+                      child: MivoAvatarView(
+                        name: name,
+                        avatarKey: avatarKey,
+                        avatarUpdatedAt: avatarUpdatedAt,
+                        radius: 46,
+                      ),
+                    ),
                   ),
-                  const SizedBox(height: 10),
-                  Text(
-                    name,
-                    textAlign: TextAlign.center,
-                    style: const TextStyle(
-                      color: Colors.white,
-                      fontSize: 20,
-                      fontWeight: FontWeight.w800,
+                  const SizedBox(height: 12),
+                  Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 24),
+                    child: Text(
+                      name,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      textAlign: TextAlign.center,
+                      style: const TextStyle(
+                        color: Colors.white,
+                        fontSize: 20,
+                        fontWeight: FontWeight.w800,
+                      ),
                     ),
                   ),
                   if (username.isNotEmpty) ...[
@@ -128,17 +154,125 @@ class MivoAccountInfo extends StatelessWidget {
                       '@$username',
                       textDirection: TextDirection.ltr,
                       style: const TextStyle(
-                        color: Colors.white70,
+                        color: Colors.white54,
                         fontSize: 14,
                       ),
                     ),
                   ],
+                  const SizedBox(height: 16),
+                  _ProfileStats(key: ValueKey(targetUid), uid: targetUid),
                 ],
               ),
             );
           },
         );
       },
+    );
+  }
+}
+
+/// أرقام الحساب من ميفو فقط: عدد الفيديوهات ومجموع الإعجابات والمشاهدات.
+class _ProfileStats extends StatefulWidget {
+  const _ProfileStats({super.key, required this.uid});
+
+  final String uid;
+
+  @override
+  State<_ProfileStats> createState() => _ProfileStatsState();
+}
+
+class _ProfileStatsState extends State<_ProfileStats> {
+  StreamSubscription<DatabaseEvent>? _videosSub;
+  // لكل فيديو: اشتراك إعجاباته واشتراك مشاهداته
+  final Map<String, List<StreamSubscription<DatabaseEvent>>> _subs = {};
+  final Map<String, int> _likes = {};
+  final Map<String, int> _views = {};
+
+  @override
+  void initState() {
+    super.initState();
+    final db = MivoFirebase.db!;
+    _videosSub =
+        db.ref('mivo_user_videos/${widget.uid}').onValue.listen((e) {
+      final raw = e.snapshot.value;
+      final ids = raw is Map ? raw.keys.map((k) => '$k').toSet() : <String>{};
+      for (final id in _subs.keys.toList()) {
+        if (ids.contains(id)) continue;
+        for (final s in _subs.remove(id)!) {
+          s.cancel();
+        }
+        _likes.remove(id);
+        _views.remove(id);
+      }
+      for (final id in ids) {
+        if (_subs.containsKey(id)) continue;
+        _subs[id] = [
+          db.ref('mivo_likes/$id').onValue.listen((e) {
+            final v = e.snapshot.value;
+            if (mounted) setState(() => _likes[id] = v is Map ? v.length : 0);
+          }, onError: (_) {}),
+          db.ref('mivo_views/$id').onValue.listen((e) {
+            final v = e.snapshot.value;
+            if (mounted) setState(() => _views[id] = v is num ? v.toInt() : 0);
+          }, onError: (_) {}),
+        ];
+      }
+      if (mounted) setState(() {});
+    }, onError: (_) {});
+  }
+
+  @override
+  void dispose() {
+    _videosSub?.cancel();
+    for (final list in _subs.values) {
+      for (final s in list) {
+        s.cancel();
+      }
+    }
+    super.dispose();
+  }
+
+  static int _sum(Map<String, int> m) => m.values.fold(0, (a, b) => a + b);
+
+  Widget _stat(int value, String label) {
+    return SizedBox(
+      width: 92,
+      child: Column(
+        children: [
+          TweenAnimationBuilder<double>(
+            tween: Tween(begin: 0, end: value.toDouble()),
+            duration: const Duration(milliseconds: 500),
+            curve: Curves.easeOutCubic,
+            builder: (_, v, __) {
+              final n = v.round();
+              return Text(
+                n >= 1000 ? '${(n / 1000).toStringAsFixed(1)}K' : '$n',
+                style: const TextStyle(
+                  color: Colors.white,
+                  fontSize: 18,
+                  fontWeight: FontWeight.w800,
+                ),
+              );
+            },
+          ),
+          const SizedBox(height: 2),
+          Text(label,
+              style: const TextStyle(color: Colors.white54, fontSize: 12)),
+        ],
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Row(
+      mainAxisAlignment: MainAxisAlignment.center,
+      textDirection: TextDirection.rtl,
+      children: [
+        _stat(_subs.length, 'فيديو'),
+        _stat(_sum(_likes), 'إعجاب'),
+        _stat(_sum(_views), 'مشاهدة'),
+      ],
     );
   }
 }

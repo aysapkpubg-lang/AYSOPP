@@ -24,13 +24,15 @@ class _MifoScreenState extends State<MifoScreen> {
   // 0 = ميفو، 1 = الإشعارات، 2 = حسابي
   int _tab = 0;
 
-  void _onDestinationSelected(int i) {
+  Future<void> _onDestinationSelected(int i) async {
     // ترتيب الأزرار الآن: 0 حسابي، 1 الإشعارات، 2 نشر، 3 ميفو
     // زر النشر ليس تبويباً: يفتح شاشة النشر ويبقى التبويب الحالي كما هو
     if (i == 2) {
-      Navigator.of(context).push(
+      mifoOpenProfiles.value++; // يوقف الفيديو خلف شاشة النشر
+      await Navigator.of(context).push(
         MaterialPageRoute(builder: (_) => const MivoPublishScreen()),
       );
+      mifoOpenProfiles.value--;
       return;
     }
     // _tab الداخلي: 0 ميفو، 1 الإشعارات، 2 حسابي
@@ -45,41 +47,106 @@ class _MifoScreenState extends State<MifoScreen> {
         index: _tab,
         children: [
           // قسم ميفو: الفيديوهات العمودية
-          _MifoFeed(active: _tab == 0),
+          ValueListenableBuilder<int>(
+            valueListenable: mifoOpenProfiles,
+            builder: (_, covered, __) =>
+                _MifoFeed(active: _tab == 0 && covered == 0),
+          ),
           // قسم الإشعارات: الإعجابات والتعليقات على فيديوهاتك
           const MivoNotificationsTab(),
           // قسم حسابي: صفحة حساب بأسلوب تيك توك
           const MifoProfileTab(),
         ],
       ),
-      bottomNavigationBar: NavigationBar(
-        backgroundColor: Colors.black,
-        indicatorColor: Colors.white24,
+      bottomNavigationBar: _MifoNavBar(
         // _tab: 0 ميفو، 1 الإشعارات، 2 حسابي
-        selectedIndex: _tab == 0 ? 3 : (_tab == 1 ? 1 : 0),
-        onDestinationSelected: _onDestinationSelected,
-        destinations: const [
-          NavigationDestination(
-            icon: Icon(Icons.person_outline_rounded, color: Colors.white70),
-            selectedIcon: Icon(Icons.person_rounded, color: Colors.white),
-            label: 'حسابي',
+        selected: _tab == 0 ? 3 : (_tab == 1 ? 1 : 0),
+        onSelected: _onDestinationSelected,
+      ),
+    );
+  }
+}
+
+/// شريط سفلي نحيف بأسلوب تيك توك، بنفس ترتيب الأزرار السابق.
+class _MifoNavBar extends StatelessWidget {
+  const _MifoNavBar({required this.selected, required this.onSelected});
+
+  final int selected;
+  final ValueChanged<int> onSelected;
+
+  @override
+  Widget build(BuildContext context) {
+    return ColoredBox(
+      color: Colors.black,
+      child: SafeArea(
+        top: false,
+        child: SizedBox(
+          height: 56,
+          child: Row(
+            children: [
+              _item(0, Icons.person_outline_rounded, Icons.person_rounded,
+                  'حسابي'),
+              _item(1, Icons.notifications_none_rounded,
+                  Icons.notifications_rounded, 'الإشعارات'),
+              _publishButton(),
+              _item(3, Icons.home_outlined, Icons.home_rounded, 'ميفو'),
+            ],
           ),
-          NavigationDestination(
-            icon: Icon(Icons.notifications_none_rounded, color: Colors.white70),
-            selectedIcon: Icon(Icons.notifications_rounded, color: Colors.white),
-            label: 'الإشعارات',
+        ),
+      ),
+    );
+  }
+
+  Widget _item(int index, IconData icon, IconData activeIcon, String label) {
+    final on = selected == index;
+    final color = on ? Colors.white : Colors.white54;
+    return Expanded(
+      child: InkResponse(
+        onTap: () => onSelected(index),
+        child: Column(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            AnimatedScale(
+              scale: on ? 1.12 : 1,
+              duration: const Duration(milliseconds: 180),
+              curve: Curves.easeOutBack,
+              child: Icon(on ? activeIcon : icon, color: color, size: 26),
+            ),
+            const SizedBox(height: 2),
+            Text(
+              label,
+              style: TextStyle(
+                color: color,
+                fontSize: 11,
+                fontWeight: on ? FontWeight.w700 : FontWeight.w500,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _publishButton() {
+    return Expanded(
+      child: Semantics(
+        button: true,
+        label: 'نشر',
+        child: InkResponse(
+          onTap: () => onSelected(2),
+          child: Center(
+            child: Container(
+              width: 48,
+              height: 32,
+              decoration: BoxDecoration(
+                color: Colors.white,
+                borderRadius: BorderRadius.circular(10),
+              ),
+              child: const Icon(Icons.add_rounded,
+                  color: Colors.black, size: 24),
+            ),
           ),
-          NavigationDestination(
-            icon: Icon(Icons.add_box_outlined, color: Colors.white70),
-            selectedIcon: Icon(Icons.add_box_rounded, color: Colors.white),
-            label: 'نشر',
-          ),
-          NavigationDestination(
-            icon: Icon(Icons.play_circle_outline_rounded, color: Colors.white70),
-            selectedIcon: Icon(Icons.play_circle_rounded, color: Colors.white),
-            label: 'ميفو',
-          ),
-        ],
+        ),
       ),
     );
   }
@@ -98,6 +165,7 @@ class _MifoFeed extends StatefulWidget {
 class _MifoFeedState extends State<_MifoFeed> {
   StreamSubscription<DatabaseEvent>? _sub;
   List<String>? _ids;
+  int _page = 0;
 
   @override
   void initState() {
@@ -135,10 +203,14 @@ class _MifoFeedState extends State<_MifoFeed> {
     if (ids.isEmpty) return const _EmptyFeed();
     return PageView.builder(
       scrollDirection: Axis.vertical,
+      // يجهّز الفيديو التالي مسبقاً ليبدأ دون انتظار
+      allowImplicitScrolling: true,
+      onPageChanged: (i) => setState(() => _page = i),
       itemCount: ids.length,
       itemBuilder: (_, i) => _MifoVideoPage(
+        key: ValueKey(ids[i]),
         videoId: ids[i],
-        active: widget.active,
+        active: widget.active && i == _page,
       ),
     );
   }
@@ -166,7 +238,7 @@ class _EmptyFeed extends StatelessWidget {
 }
 
 class _MifoVideoPage extends StatefulWidget {
-  const _MifoVideoPage({required this.videoId, this.active = true});
+  const _MifoVideoPage({super.key, required this.videoId, this.active = true});
 
   final String videoId;
   // الفيديو يعمل فقط والقسم ظاهر
@@ -180,7 +252,13 @@ class _MifoVideoPageState extends State<_MifoVideoPage> {
   VideoPlayerController? _controller;
   bool _ready = false;
   bool _failed = false;
-  bool _showFlash = false;
+  bool _paused = false;
+  bool _viewCounted = false;
+  String _caption = '';
+  bool _captionOpen = false;
+  // نقطة آخر نقرة مزدوجة وعدّادها، لرسم القلب الكبير مكانها
+  Offset _heartAt = Offset.zero;
+  int _hearts = 0;
 
   // قاعدة ميفو فقط
   FirebaseDatabase? _db;
@@ -237,6 +315,20 @@ class _MifoVideoPageState extends State<_MifoVideoPage> {
       }
     }
     if (!mounted) return;
+    if (data is Map) {
+      final title = (data['title'] ?? '').toString().trim();
+      final description = (data['description'] ?? '').toString().trim();
+      final rawTags = data['hashtags'];
+      final tags = rawTags is List
+          ? rawTags
+              .whereType<String>()
+              .map((t) => t.startsWith('#') ? t : '#$t')
+              .where((t) => !description.contains(t))
+              .join(' ')
+          : '';
+      setState(() => _caption =
+          [title, description, tags].where((s) => s.isNotEmpty).join('\n'));
+    }
     if (url == null) {
       setState(() => _failed = true);
       return;
@@ -251,20 +343,30 @@ class _MifoVideoPageState extends State<_MifoVideoPage> {
     controller.initialize().then((_) {
       if (!mounted) return;
       setState(() => _ready = true);
-      if (widget.active) controller.play();
-      _countView();
+      _playIfActive();
     }).catchError((_) {
       if (mounted) setState(() => _failed = true);
     });
   }
 
+  // التشغيل وعدّ المشاهدة فقط للفيديو الظاهر، لا للمجهَّز مسبقاً
+  void _playIfActive() {
+    if (!_ready || !widget.active || _paused) return;
+    _controller?.play();
+    if (!_viewCounted) {
+      _viewCounted = true;
+      _countView();
+    }
+  }
+
   @override
   void didUpdateWidget(covariant _MifoVideoPage oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (!_ready || oldWidget.active == widget.active) return;
+    if (oldWidget.active == widget.active) return;
     if (widget.active) {
-      _controller?.play();
-    } else {
+      _paused = false;
+      _playIfActive();
+    } else if (_ready) {
       _controller?.pause();
     }
   }
@@ -288,17 +390,19 @@ class _MifoVideoPageState extends State<_MifoVideoPage> {
   void _togglePlay() {
     final c = _controller;
     if (!_ready || c == null) return;
-    setState(() {
-      if (c.value.isPlaying) {
-        c.pause();
-      } else {
-        c.play();
-      }
-      _showFlash = true;
-    });
-    Future.delayed(const Duration(milliseconds: 600), () {
-      if (mounted) setState(() => _showFlash = false);
-    });
+    setState(() => _paused = !_paused);
+    if (_paused) {
+      c.pause();
+    } else {
+      _playIfActive();
+    }
+  }
+
+  // نقرتان: قلب كبير وإعجاب (لا تلغي إعجاباً سابقاً)
+  void _doubleTapLike() {
+    if (_uid.isEmpty) return;
+    setState(() => _hearts++);
+    if (!_liked) _toggleLike();
   }
 
   Future<void> _toggleLike() async {
@@ -354,52 +458,43 @@ class _MifoVideoPageState extends State<_MifoVideoPage> {
   @override
   Widget build(BuildContext context) {
     final c = _controller;
+    const shadow = [Shadow(color: Colors.black87, blurRadius: 8)];
     return GestureDetector(
       onTap: _togglePlay,
+      onDoubleTapDown: (d) => _heartAt = d.localPosition,
+      onDoubleTap: _doubleTapLike,
       child: Stack(
         fit: StackFit.expand,
         children: [
-          if (_ready && c != null)
-            FittedBox(
-              fit: BoxFit.contain,
-              child: SizedBox(
-                width: c.value.size.width,
-                height: c.value.size.height,
-                child: VideoPlayer(c),
-              ),
-            )
-          else if (_failed)
-            const Center(
-              child: Text(
-                'تعذّر تشغيل الفيديو',
-                style: TextStyle(color: Colors.white),
-              ),
-            )
-          else
-            const Center(
-              child: CircularProgressIndicator(color: Colors.white),
+          // ظهور تدريجي للفيديو بدل القفزة المفاجئة
+          AnimatedSwitcher(
+            duration: const Duration(milliseconds: 250),
+            layoutBuilder: (current, previous) => Stack(
+              fit: StackFit.expand,
+              children: [...previous, if (current != null) current],
             ),
-
-          // أيقونة تشغيل/إيقاف تظهر لحظة النقر ثم تختفي
-          Center(
-            child: AnimatedOpacity(
-              opacity: _showFlash ? 1 : 0,
-              duration: const Duration(milliseconds: 200),
-              child: Container(
-                padding: const EdgeInsets.all(18),
-                decoration: const BoxDecoration(
-                  color: Colors.black45,
-                  shape: BoxShape.circle,
-                ),
-                child: Icon(
-                  (c?.value.isPlaying ?? false)
-                      ? Icons.play_arrow_rounded
-                      : Icons.pause_rounded,
-                  color: Colors.white,
-                  size: 40,
-                ),
-              ),
-            ),
+            child: _ready && c != null
+                ? FittedBox(
+                    key: const ValueKey('video'),
+                    // الطولي يملأ الشاشة، والعرضي يظهر كاملاً
+                    fit: c.value.aspectRatio < 0.7
+                        ? BoxFit.cover
+                        : BoxFit.contain,
+                    clipBehavior: Clip.hardEdge,
+                    child: SizedBox(
+                      width: c.value.size.width,
+                      height: c.value.size.height,
+                      child: VideoPlayer(c),
+                    ),
+                  )
+                : Center(
+                    key: ValueKey(_failed),
+                    child: _failed
+                        ? const Text('تعذّر تشغيل الفيديو',
+                            style: TextStyle(color: Colors.white))
+                        : const CircularProgressIndicator(
+                            color: Colors.white70, strokeWidth: 2),
+                  ),
           ),
 
           // تدرج خفيف أسفل الشاشة لوضوح بيانات الناشر
@@ -407,7 +502,7 @@ class _MifoVideoPageState extends State<_MifoVideoPage> {
             left: 0,
             right: 0,
             bottom: 0,
-            height: 160,
+            height: 220,
             child: DecoratedBox(
               decoration: BoxDecoration(
                 gradient: LinearGradient(
@@ -419,24 +514,71 @@ class _MifoVideoPageState extends State<_MifoVideoPage> {
             ),
           ),
 
-          // أزرار التفاعل على يمين الفيديو
+          // أيقونة التشغيل تبقى ظاهرة ما دام الفيديو متوقفاً
+          IgnorePointer(
+            child: Center(
+              child: AnimatedOpacity(
+                opacity: _paused ? 1 : 0,
+                duration: const Duration(milliseconds: 150),
+                child: AnimatedScale(
+                  scale: _paused ? 1 : 1.5,
+                  duration: const Duration(milliseconds: 150),
+                  child: const Icon(Icons.play_arrow_rounded,
+                      color: Colors.white70, size: 84, shadows: shadow),
+                ),
+              ),
+            ),
+          ),
+
+          // القلب الكبير عند النقر المزدوج
+          if (_hearts > 0)
+            Positioned(
+              left: _heartAt.dx - 55,
+              top: _heartAt.dy - 55,
+              child: IgnorePointer(
+                child: TweenAnimationBuilder<double>(
+                  key: ValueKey(_hearts),
+                  tween: Tween(begin: 0, end: 1),
+                  duration: const Duration(milliseconds: 700),
+                  builder: (_, t, __) => Opacity(
+                    opacity: t < 0.65 ? 1 : ((1 - t) / 0.35).clamp(0.0, 1.0),
+                    child: Transform.translate(
+                      offset: Offset(0, -40 * t * t),
+                      child: Transform.scale(
+                        scale: Curves.easeOutBack
+                            .transform((t * 2.5).clamp(0.0, 1.0)),
+                        child: const Icon(Icons.favorite_rounded,
+                            color: Color(0xFFFF2D55),
+                            size: 110,
+                            shadows: shadow),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+
+          // أزرار التفاعل على يسار الفيديو، وصورة صاحبه فوقها
           Positioned(
-            right: 12,
-            bottom: 96,
+            left: 10,
+            bottom: 36,
             child: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
+                _PublisherRow(videoId: widget.videoId, avatarOnly: true),
+                const SizedBox(height: 20),
                 _ActionButton(
-                  icon: _liked
-                      ? Icons.favorite_rounded
-                      : Icons.favorite_border_rounded,
+                  icon: Icons.favorite_rounded,
+                  color: _liked ? const Color(0xFFFF2D55) : Colors.white,
+                  label: 'إعجاب',
                   count: _likeCount,
                   pop: _heartPop,
                   onTap: _toggleLike,
                 ),
-                const SizedBox(height: 18),
+                const SizedBox(height: 20),
                 _ActionButton(
-                  icon: Icons.mode_comment_outlined,
+                  icon: Icons.mode_comment_rounded,
+                  label: 'التعليقات',
                   count: _commentCount,
                   onTap: () => MifoCommentsSheet.show(
                     context,
@@ -447,12 +589,62 @@ class _MifoVideoPageState extends State<_MifoVideoPage> {
             ),
           ),
 
+          // الاسم ثم العنوان، محاذاة لليمين بعيداً عن الأزرار
           Positioned(
-            left: 16,
-            right: 80,
-            bottom: 24,
-            child: _PublisherRow(videoId: widget.videoId),
+            left: 76,
+            right: 14,
+            bottom: 22,
+            child: Directionality(
+              textDirection: TextDirection.rtl,
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  _PublisherRow(videoId: widget.videoId),
+                  if (_caption.isNotEmpty) ...[
+                    const SizedBox(height: 8),
+                    GestureDetector(
+                      onTap: () =>
+                          setState(() => _captionOpen = !_captionOpen),
+                      child: AnimatedSize(
+                        duration: const Duration(milliseconds: 200),
+                        alignment: Alignment.bottomRight,
+                        child: Text(
+                          _caption,
+                          maxLines: _captionOpen ? 10 : 2,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            color: Colors.white,
+                            fontSize: 14,
+                            height: 1.4,
+                            shadows: shadow,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+            ),
           ),
+
+          // شريط تقدم نحيف قابل للسحب أسفل الفيديو
+          if (_ready && c != null)
+            Positioned(
+              left: 0,
+              right: 0,
+              bottom: 0,
+              child: VideoProgressIndicator(
+                c,
+                allowScrubbing: true,
+                padding: const EdgeInsets.only(top: 12),
+                colors: const VideoProgressColors(
+                  playedColor: Colors.white,
+                  bufferedColor: Colors.white24,
+                  backgroundColor: Colors.white10,
+                ),
+              ),
+            ),
         ],
       ),
     );
@@ -462,14 +654,18 @@ class _MifoVideoPageState extends State<_MifoVideoPage> {
 class _ActionButton extends StatelessWidget {
   const _ActionButton({
     required this.icon,
+    required this.label,
     required this.count,
     required this.onTap,
+    this.color = Colors.white,
     this.pop = false,
   });
 
   final IconData icon;
+  final String label;
   final int count;
   final VoidCallback onTap;
+  final Color color;
   final bool pop;
 
   static String _format(int n) =>
@@ -477,33 +673,36 @@ class _ActionButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return GestureDetector(
-      onTap: onTap,
-      child: Column(
-        children: [
-          AnimatedScale(
-            scale: pop ? 1.25 : 1,
-            duration: const Duration(milliseconds: 150),
-            curve: Curves.easeOut,
-            child: Container(
-              padding: const EdgeInsets.all(10),
-              decoration: const BoxDecoration(
-                color: Colors.black38,
-                shape: BoxShape.circle,
+    const shadow = [Shadow(color: Colors.black87, blurRadius: 8)];
+    return Semantics(
+      button: true,
+      label: label,
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: onTap,
+        child: SizedBox(
+          width: 52,
+          child: Column(
+            children: [
+              AnimatedScale(
+                scale: pop ? 1.3 : 1,
+                duration: const Duration(milliseconds: 150),
+                curve: Curves.easeOutBack,
+                child: Icon(icon, color: color, size: 36, shadows: shadow),
               ),
-              child: Icon(icon, color: Colors.white, size: 30),
-            ),
+              const SizedBox(height: 4),
+              Text(
+                _format(count),
+                style: const TextStyle(
+                  color: Colors.white,
+                  fontWeight: FontWeight.w700,
+                  fontSize: 13,
+                  shadows: shadow,
+                ),
+              ),
+            ],
           ),
-          const SizedBox(height: 4),
-          Text(
-            _format(count),
-            style: const TextStyle(
-              color: Colors.white,
-              fontWeight: FontWeight.w700,
-              fontSize: 13,
-            ),
-          ),
-        ],
+        ),
       ),
     );
   }
@@ -553,11 +752,13 @@ class _MifoFeedScreenState extends State<MifoFeedScreen> {
   }
 }
 
-/// ناشر الفيديو: يُقرأ ownerId من mivo_videos ثم اسمه من mivo_users.
+/// ناشر الفيديو: يُقرأ ownerId من mivo_videos ثم بياناته من ميفو.
+/// مع [avatarOnly] تظهر صورته فقط، وإلا اسمه فقط.
 class _PublisherRow extends StatefulWidget {
-  const _PublisherRow({required this.videoId});
+  const _PublisherRow({required this.videoId, this.avatarOnly = false});
 
   final String videoId;
+  final bool avatarOnly;
 
   @override
   State<_PublisherRow> createState() => _PublisherRowState();
@@ -601,26 +802,29 @@ class _PublisherRowState extends State<_PublisherRow> {
   Widget build(BuildContext context) {
     final p = _publisher;
     if (p == null) return const SizedBox.shrink();
-    return Row(
-      children: [
-        GestureDetector(
-          onTap: () => openMifoProfile(context, p.uid),
-          child: MivoAvatar(profile: p, radius: 22),
-        ),
-        const SizedBox(width: 10),
-        Flexible(
-          child: Text(
-            p.shownName,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: const TextStyle(
-              color: Colors.white,
-              fontWeight: FontWeight.w600,
-              fontSize: 16,
+    return GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onTap: () => openMifoProfile(context, p.uid),
+      child: widget.avatarOnly
+          ? Container(
+              padding: const EdgeInsets.all(1.5),
+              decoration: const BoxDecoration(
+                color: Colors.white,
+                shape: BoxShape.circle,
+              ),
+              child: MivoAvatar(profile: p, radius: 23),
+            )
+          : Text(
+              p.shownName,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(
+                color: Colors.white,
+                fontWeight: FontWeight.w800,
+                fontSize: 16,
+                shadows: [Shadow(color: Colors.black87, blurRadius: 8)],
+              ),
             ),
-          ),
-        ),
-      ],
     );
   }
 }

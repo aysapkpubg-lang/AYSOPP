@@ -43,50 +43,73 @@ ThemeData mifoBlackWhiteTheme() {
 
 /// قائمة ميفو (الشرطات الثلاث): الإعدادات والتبديل إلى الدردشات.
 void _showMifoMenu(BuildContext context) {
-  showModalBottomSheet<void>(
+  showGeneralDialog<void>(
     context: context,
-    backgroundColor: Colors.black,
-    shape: const RoundedRectangleBorder(
-      borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+    barrierDismissible: true,
+    barrierLabel: 'إغلاق القائمة',
+    barrierColor: Colors.black54,
+    transitionDuration: const Duration(milliseconds: 250),
+    transitionBuilder: (_, animation, __, child) => SlideTransition(
+      position: Tween<Offset>(begin: const Offset(-1, 0), end: Offset.zero)
+          .animate(CurvedAnimation(
+        parent: animation,
+        curve: Curves.easeOutCubic,
+        reverseCurve: Curves.easeInCubic,
+      )),
+      child: child,
     ),
-    builder: (sheetContext) => SafeArea(
-      child: Directionality(
-        textDirection: TextDirection.rtl,
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            const SizedBox(height: 8),
-            Container(
-              width: 40,
-              height: 4,
-              decoration: BoxDecoration(
-                color: Colors.white24,
-                borderRadius: BorderRadius.circular(2),
+    pageBuilder: (sheetContext, _, __) => Align(
+      alignment: Alignment.centerLeft,
+      child: GestureDetector(
+        // السحب لليسار يغلق القائمة
+        onHorizontalDragEnd: (details) {
+          if ((details.primaryVelocity ?? 0) < -200) {
+            Navigator.pop(sheetContext);
+          }
+        },
+        child: Material(
+          color: const Color(0xFF0E0E0E),
+          borderRadius:
+              const BorderRadius.horizontal(right: Radius.circular(20)),
+          clipBehavior: Clip.antiAlias,
+          child: SizedBox(
+            width: (MediaQuery.of(sheetContext).size.width * 0.75)
+                .clamp(0.0, 320.0)
+                .toDouble(),
+            height: double.infinity,
+            child: SafeArea(
+              right: false,
+              child: Directionality(
+                textDirection: TextDirection.rtl,
+                child: ListView(
+                  padding: const EdgeInsets.symmetric(vertical: 8),
+                  children: [
+                    ListTile(
+                      leading: const Icon(Icons.settings_outlined,
+                          color: Colors.white),
+                      title: const Text('الإعدادات',
+                          style: TextStyle(color: Colors.white)),
+                      onTap: () {
+                        Navigator.pop(sheetContext);
+                        Navigator.of(context).push(
+                            sharedAxisRoute(const MifoSettingsScreen()));
+                      },
+                    ),
+                    ListTile(
+                      leading: const Icon(Icons.chat_bubble_outline_rounded,
+                          color: Colors.white),
+                      title: const Text('الدردشات',
+                          style: TextStyle(color: Colors.white)),
+                      onTap: () {
+                        Navigator.pop(sheetContext);
+                        switchSystem(LastSystem.chats);
+                      },
+                    ),
+                  ],
+                ),
               ),
             ),
-            const SizedBox(height: 8),
-            ListTile(
-              leading: const Icon(Icons.settings_outlined, color: Colors.white),
-              title: const Text('الإعدادات',
-                  style: TextStyle(color: Colors.white)),
-              onTap: () {
-                Navigator.pop(sheetContext);
-                Navigator.of(context)
-                    .push(sharedAxisRoute(const MifoSettingsScreen()));
-              },
-            ),
-            ListTile(
-              leading: const Icon(Icons.chat_bubble_outline_rounded,
-                  color: Colors.white),
-              title: const Text('الدردشات',
-                  style: TextStyle(color: Colors.white)),
-              onTap: () {
-                Navigator.pop(sheetContext);
-                switchSystem(LastSystem.chats);
-              },
-            ),
-            const SizedBox(height: 8),
-          ],
+          ),
         ),
       ),
     ),
@@ -192,6 +215,15 @@ class _MivoProfileBody extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    // زر القائمة على اليسار مهما كان اتجاه التطبيق
+    final isRtl = Directionality.of(context) == TextDirection.rtl;
+    final menuButton = Builder(
+      builder: (buttonContext) => IconButton(
+        tooltip: 'القائمة',
+        icon: const Icon(Icons.menu_rounded, color: Colors.white),
+        onPressed: () => _showMifoMenu(buttonContext),
+      ),
+    );
     return Scaffold(
       backgroundColor: Colors.black,
       body: DefaultTabController(
@@ -211,13 +243,9 @@ class _MivoProfileBody extends StatelessWidget {
                   fontWeight: FontWeight.w800,
                 ),
               ),
-              actions: [
-                IconButton(
-                  tooltip: 'القائمة',
-                  icon: const Icon(Icons.menu_rounded, color: Colors.white),
-                  onPressed: () => _showMifoMenu(context),
-                ),
-              ],
+              automaticallyImplyLeading: false,
+              leading: isRtl ? null : menuButton,
+              actions: isRtl ? [menuButton] : null,
             ),
             SliverToBoxAdapter(
               child: MivoAccountInfo(uid: uid),
@@ -270,6 +298,8 @@ class _VideosGrid extends StatelessWidget {
               }
             }
             if (ids.isEmpty) return const _EmptyVideosGrid();
+            // الأحدث أولاً: مفاتيح push مرتبة زمنياً
+            ids.sort((a, b) => b.compareTo(a));
             return GridView.builder(
               padding: const EdgeInsets.all(2),
               physics: const ClampingScrollPhysics(),
@@ -280,7 +310,11 @@ class _VideosGrid extends StatelessWidget {
                 childAspectRatio: 0.75,
               ),
               itemCount: ids.length,
-              itemBuilder: (_, i) => _VideoTile(videoId: ids[i]),
+              itemBuilder: (_, i) => ClipRRect(
+                key: ValueKey(ids[i]),
+                borderRadius: BorderRadius.circular(6),
+                child: _VideoTile(videoId: ids[i]),
+              ),
             );
           },
         );
@@ -422,20 +456,30 @@ class _VideoCoverState extends State<_VideoCover> {
 
   @override
   Widget build(BuildContext context) {
+    // ظهور تدريجي للغلاف بعد تحميله
+    return AnimatedSwitcher(
+      duration: const Duration(milliseconds: 300),
+      child: _cover(),
+    );
+  }
+
+  Widget _cover() {
     final c = _controller;
     if (!_ready || c == null) {
       return const Center(
         child: Icon(Icons.play_circle_outline_rounded,
-            color: Colors.white70, size: 36),
+            color: Colors.white38, size: 32),
       );
     }
-    return FittedBox(
-      fit: BoxFit.cover,
-      clipBehavior: Clip.hardEdge,
-      child: SizedBox(
-        width: c.value.size.width,
-        height: c.value.size.height,
-        child: VideoPlayer(c),
+    return SizedBox.expand(
+      child: FittedBox(
+        fit: BoxFit.cover,
+        clipBehavior: Clip.hardEdge,
+        child: SizedBox(
+          width: c.value.size.width,
+          height: c.value.size.height,
+          child: VideoPlayer(c),
+        ),
       ),
     );
   }
@@ -460,7 +504,7 @@ class _EmptyVideosGrid extends StatelessWidget {
     return ListView(
       physics: const ClampingScrollPhysics(),
       children: const [
-        SizedBox(height: 260),
+        SizedBox(height: 56),
         Center(
           child: Icon(Icons.video_library_outlined,
               size: 56, color: Colors.white38),

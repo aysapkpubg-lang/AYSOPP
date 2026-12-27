@@ -66,7 +66,7 @@ class _MivoPublishScreenState extends State<MivoPublishScreen> {
       await controller.dispose();
       return;
     }
-    await _preview?.dispose();
+    final old = _preview;
     controller
       ..setLooping(true)
       ..play();
@@ -75,6 +75,7 @@ class _MivoPublishScreenState extends State<MivoPublishScreen> {
       _preview = controller;
       _error = null;
     });
+    await old?.dispose();
   }
 
   Future<void> _publish() async {
@@ -85,6 +86,8 @@ class _MivoPublishScreenState extends State<MivoPublishScreen> {
       return;
     }
 
+    FocusScope.of(context).unfocus();
+    _preview?.pause();
     setState(() {
       _busy = true;
       _error = null;
@@ -123,155 +126,192 @@ class _MivoPublishScreenState extends State<MivoPublishScreen> {
   @override
   Widget build(BuildContext context) {
     final preview = _preview;
-    final hasVideo = preview != null;
 
-    return Scaffold(
-      backgroundColor: Colors.black,
-      appBar: AppBar(
+    // لا يمكن الخروج أثناء الرفع
+    return PopScope(
+      canPop: !_busy,
+      child: Scaffold(
         backgroundColor: Colors.black,
-        surfaceTintColor: Colors.transparent,
-        foregroundColor: Colors.white,
-        elevation: 0,
-        title: const Text('منشور جديد'),
+        appBar: AppBar(
+          backgroundColor: Colors.black,
+          surfaceTintColor: Colors.transparent,
+          foregroundColor: Colors.white,
+          elevation: 0,
+          centerTitle: true,
+          title: const Text('منشور جديد',
+              style: TextStyle(fontSize: 17, fontWeight: FontWeight.w800)),
+        ),
+        body: Directionality(
+          textDirection: TextDirection.rtl,
+          child: SafeArea(
+            child: AnimatedSwitcher(
+              duration: const Duration(milliseconds: 250),
+              child: preview == null ? _emptyState() : _editor(preview),
+            ),
+          ),
+        ),
       ),
-      body: SafeArea(
-        child: SingleChildScrollView(
-          padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              AspectRatio(
-                aspectRatio: 9 / 16,
-                child: ClipRRect(
-                  borderRadius: BorderRadius.circular(20),
-                  child: AnimatedSwitcher(
-                    duration: const Duration(milliseconds: 250),
-                    child: hasVideo
-                        ? GestureDetector(
-                            key: const ValueKey('preview'),
-                            onTap: () {
-                              final c = preview;
-                              c.value.isPlaying ? c.pause() : c.play();
-                            },
-                            child: FittedBox(
-                              fit: BoxFit.cover,
-                              child: SizedBox(
-                                width: preview.value.size.width,
-                                height: preview.value.size.height,
-                                child: VideoPlayer(preview),
-                              ),
-                            ),
-                          )
-                        : Container(
-                            key: const ValueKey('picker'),
-                            decoration: BoxDecoration(
-                              color: Colors.white10,
-                              borderRadius: BorderRadius.circular(20),
-                            ),
-                            child: Column(
-                              mainAxisAlignment: MainAxisAlignment.center,
-                              children: [
-                                const Icon(
-                                  Icons.video_library_outlined,
-                                  size: 56,
-                                  color: Colors.white38,
-                                ),
-                                const SizedBox(height: 8),
-                                Text(
-                                  'حتى ${MivoPublisher.maxSeconds} ثانية',
-                                  style: const TextStyle(color: Colors.white54),
-                                ),
-                                const SizedBox(height: 20),
-                                _SourceButton(
-                                  icon: Icons.photo_library_outlined,
-                                  label: 'من المعرض',
-                                  onTap: () => _pick(ImageSource.gallery),
-                                ),
-                                const SizedBox(height: 10),
-                                _SourceButton(
-                                  icon: Icons.videocam_outlined,
-                                  label: 'تسجيل بالكاميرا',
-                                  onTap: () => _pick(ImageSource.camera),
-                                ),
-                              ],
-                            ),
-                          ),
-                  ),
+    );
+  }
+
+  Widget _emptyState() {
+    return Center(
+      key: const ValueKey('empty'),
+      child: SingleChildScrollView(
+        padding: const EdgeInsets.all(24),
+        child: Column(
+          children: [
+            Container(
+              width: 96,
+              height: 96,
+              decoration: const BoxDecoration(
+                shape: BoxShape.circle,
+                gradient: LinearGradient(
+                  begin: Alignment.topLeft,
+                  end: Alignment.bottomRight,
+                  colors: [Color(0xFF2A2A2A), Color(0xFF121212)],
                 ),
               ),
-              if (hasVideo) ...[
-                const SizedBox(height: 8),
-                Align(
-                  alignment: Alignment.center,
-                  child: TextButton.icon(
-                    onPressed: _busy ? null : () => _pick(ImageSource.gallery),
-                    icon: const Icon(Icons.swap_horiz_rounded),
-                    label: const Text('اختيار فيديو آخر'),
-                  ),
+              child: const Icon(Icons.movie_creation_outlined,
+                  size: 44, color: Colors.white),
+            ),
+            const SizedBox(height: 18),
+            const Text(
+              'شارك لحظتك',
+              style: TextStyle(
+                color: Colors.white,
+                fontSize: 22,
+                fontWeight: FontWeight.w800,
+              ),
+            ),
+            const SizedBox(height: 6),
+            const Text(
+              'فيديو حتى ${MivoPublisher.maxSeconds} ثانية',
+              style: TextStyle(color: Colors.white54),
+            ),
+            const SizedBox(height: 28),
+            Row(
+              children: [
+                _SourceCard(
+                  icon: Icons.videocam_rounded,
+                  label: 'تسجيل',
+                  onTap: () => _pick(ImageSource.camera),
+                ),
+                const SizedBox(width: 14),
+                _SourceCard(
+                  icon: Icons.photo_library_rounded,
+                  label: 'المعرض',
+                  onTap: () => _pick(ImageSource.gallery),
                 ),
               ],
+            ),
+            if (_error != null) ...[
               const SizedBox(height: 16),
+              _errorText(),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
 
-              _Field(controller: _titleCtrl, label: 'العنوان', enabled: !_busy),
-              const SizedBox(height: 12),
-              _Field(
-                controller: _descCtrl,
-                label: 'الوصف',
-                maxLines: 3,
-                enabled: !_busy,
-              ),
-              const SizedBox(height: 12),
-              _Field(
-                controller: _tagsCtrl,
-                label: 'الهاشتاجات، مثل #رحلة #flutter',
-                enabled: !_busy,
-              ),
-
-              if (_busy) ...[
-                const SizedBox(height: 16),
-                Text(
-                  'جارٍ رفع الفيديو... ${(_fraction * 100).round()}%',
-                  textAlign: TextAlign.center,
-                  style: const TextStyle(color: Colors.white70),
+  Widget _editor(VideoPlayerController preview) {
+    return Column(
+      key: const ValueKey('editor'),
+      children: [
+        Expanded(
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Center(child: _previewCard(preview)),
+                const SizedBox(height: 6),
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    TextButton.icon(
+                      onPressed:
+                          _busy ? null : () => _pick(ImageSource.camera),
+                      style:
+                          TextButton.styleFrom(foregroundColor: Colors.white70),
+                      icon: const Icon(Icons.videocam_outlined, size: 20),
+                      label: const Text('إعادة التسجيل'),
+                    ),
+                    TextButton.icon(
+                      onPressed:
+                          _busy ? null : () => _pick(ImageSource.gallery),
+                      style:
+                          TextButton.styleFrom(foregroundColor: Colors.white70),
+                      icon: const Icon(Icons.swap_horiz_rounded, size: 20),
+                      label: const Text('فيديو آخر'),
+                    ),
+                  ],
                 ),
-                const SizedBox(height: 8),
-                ClipRRect(
-                  borderRadius: BorderRadius.circular(8),
-                  child: LinearProgressIndicator(
-                    value: _fraction,
-                    minHeight: 6,
-                    color: Colors.white,
-                    backgroundColor: Colors.white12,
-                  ),
+                const SizedBox(height: 10),
+                _Field(
+                  controller: _titleCtrl,
+                  hint: 'العنوان (مطلوب)',
+                  icon: Icons.title_rounded,
+                  enabled: !_busy,
+                ),
+                const SizedBox(height: 10),
+                _Field(
+                  controller: _descCtrl,
+                  hint: 'اكتب وصفاً...',
+                  icon: Icons.notes_rounded,
+                  maxLines: 3,
+                  enabled: !_busy,
+                ),
+                const SizedBox(height: 10),
+                _Field(
+                  controller: _tagsCtrl,
+                  hint: '#رحلة #flutter',
+                  icon: Icons.tag_rounded,
+                  enabled: !_busy,
                 ),
               ],
+            ),
+          ),
+        ),
+        _bottomBar(),
+      ],
+    );
+  }
 
-              if (_error != null) ...[
-                const SizedBox(height: 12),
-                Text(
-                  _error!,
-                  textAlign: TextAlign.center,
-                  style: const TextStyle(color: Colors.redAccent),
+  Widget _previewCard(VideoPlayerController preview) {
+    final height =
+        (MediaQuery.of(context).size.height * 0.38).clamp(220.0, 420.0).toDouble();
+    return GestureDetector(
+      onTap: () {
+        if (_busy) return;
+        preview.value.isPlaying ? preview.pause() : preview.play();
+      },
+      child: ClipRRect(
+        borderRadius: BorderRadius.circular(18),
+        child: SizedBox(
+          height: height,
+          width: height * 9 / 16,
+          child: Stack(
+            fit: StackFit.expand,
+            children: [
+              FittedBox(
+                fit: BoxFit.cover,
+                clipBehavior: Clip.hardEdge,
+                child: SizedBox(
+                  width: preview.value.size.width,
+                  height: preview.value.size.height,
+                  child: VideoPlayer(preview),
                 ),
-              ],
-
-              const SizedBox(height: 20),
-              FilledButton(
-                onPressed: (!hasVideo || _busy) ? null : _publish,
-                style: FilledButton.styleFrom(
-                  backgroundColor: Colors.white,
-                  foregroundColor: Colors.black,
-                  disabledBackgroundColor: Colors.white24,
-                  padding: const EdgeInsets.symmetric(vertical: 14),
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(14),
-                  ),
-                ),
-                child: Text(
-                  _busy ? 'جارٍ النشر...' : 'نشر',
-                  style: const TextStyle(
-                    fontSize: 16,
-                    fontWeight: FontWeight.w700,
+              ),
+              ValueListenableBuilder<VideoPlayerValue>(
+                valueListenable: preview,
+                builder: (_, value, __) => AnimatedOpacity(
+                  opacity: value.isPlaying ? 0 : 1,
+                  duration: const Duration(milliseconds: 150),
+                  child: const Center(
+                    child: Icon(Icons.play_arrow_rounded,
+                        color: Colors.white, size: 56),
                   ),
                 ),
               ),
@@ -281,10 +321,70 @@ class _MivoPublishScreenState extends State<MivoPublishScreen> {
       ),
     );
   }
+
+  // زر النشر والتقدم ثابتان أسفل الشاشة
+  Widget _bottomBar() {
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 8, 16, 14),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          if (_busy) ...[
+            TweenAnimationBuilder<double>(
+              tween: Tween(begin: 0, end: _fraction),
+              duration: const Duration(milliseconds: 250),
+              builder: (_, v, __) => ClipRRect(
+                borderRadius: BorderRadius.circular(8),
+                child: LinearProgressIndicator(
+                  value: v,
+                  minHeight: 5,
+                  color: Colors.white,
+                  backgroundColor: Colors.white12,
+                ),
+              ),
+            ),
+            const SizedBox(height: 10),
+          ],
+          if (_error != null) ...[
+            _errorText(),
+            const SizedBox(height: 10),
+          ],
+          FilledButton.icon(
+            onPressed: _busy ? null : _publish,
+            icon: const Icon(Icons.arrow_upward_rounded, size: 20),
+            label: Text(
+              _busy ? 'جارٍ الرفع ${(_fraction * 100).round()}%' : 'نشر',
+              style:
+                  const TextStyle(fontSize: 16, fontWeight: FontWeight.w800),
+            ),
+            style: FilledButton.styleFrom(
+              backgroundColor: Colors.white,
+              foregroundColor: Colors.black,
+              disabledBackgroundColor: Colors.white24,
+              disabledForegroundColor: Colors.white,
+              padding: const EdgeInsets.symmetric(vertical: 14),
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(14),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _errorText() {
+    return Text(
+      _error!,
+      textAlign: TextAlign.center,
+      style: const TextStyle(color: Colors.redAccent),
+    );
+  }
 }
 
-class _SourceButton extends StatelessWidget {
-  const _SourceButton({
+class _SourceCard extends StatelessWidget {
+  const _SourceCard({
     required this.icon,
     required this.label,
     required this.onTap,
@@ -296,16 +396,29 @@ class _SourceButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return OutlinedButton.icon(
-      onPressed: onTap,
-      icon: Icon(icon, size: 20),
-      label: Text(label),
-      style: OutlinedButton.styleFrom(
-        foregroundColor: Colors.white,
-        side: const BorderSide(color: Colors.white30),
-        padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(14),
+    return Expanded(
+      child: Material(
+        color: const Color(0xFF161616),
+        borderRadius: BorderRadius.circular(18),
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          onTap: onTap,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(vertical: 22),
+            child: Column(
+              children: [
+                Icon(icon, color: Colors.white, size: 32),
+                const SizedBox(height: 10),
+                Text(
+                  label,
+                  style: const TextStyle(
+                    color: Colors.white,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+              ],
+            ),
+          ),
         ),
       ),
     );
@@ -315,18 +428,24 @@ class _SourceButton extends StatelessWidget {
 class _Field extends StatelessWidget {
   const _Field({
     required this.controller,
-    required this.label,
+    required this.hint,
+    required this.icon,
     this.maxLines = 1,
     this.enabled = true,
   });
 
   final TextEditingController controller;
-  final String label;
+  final String hint;
+  final IconData icon;
   final int maxLines;
   final bool enabled;
 
   @override
   Widget build(BuildContext context) {
+    OutlineInputBorder border(Color color) => OutlineInputBorder(
+          borderRadius: BorderRadius.circular(14),
+          borderSide: BorderSide(color: color),
+        );
     return TextField(
       controller: controller,
       maxLines: maxLines,
@@ -334,14 +453,15 @@ class _Field extends StatelessWidget {
       style: const TextStyle(color: Colors.white),
       cursorColor: Colors.white,
       decoration: InputDecoration(
-        labelText: label,
-        labelStyle: const TextStyle(color: Colors.white54),
+        hintText: hint,
+        hintStyle: const TextStyle(color: Colors.white38),
+        prefixIcon: Icon(icon, color: Colors.white54, size: 20),
         filled: true,
-        fillColor: Colors.white10,
-        border: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(14),
-          borderSide: BorderSide.none,
-        ),
+        fillColor: const Color(0xFF161616),
+        border: border(Colors.transparent),
+        enabledBorder: border(Colors.transparent),
+        disabledBorder: border(Colors.transparent),
+        focusedBorder: border(Colors.white38),
       ),
     );
   }

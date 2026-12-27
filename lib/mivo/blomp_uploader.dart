@@ -58,31 +58,19 @@ class BlompUploader {
         'SignedHeaders=$signedHeaders, Signature=$signature';
 
     final url = '${BlompConfig.endpoint}$path';
-    final request = http.StreamedRequest('PUT', Uri.parse(url))
+    final request = _ProgressRequest('PUT', Uri.parse(url), bytes, onProgress)
       ..headers.addAll(headers)
       ..contentLength = bytes.length;
 
     final client = http.Client();
     try {
-      final responseFuture =
-          client.send(request).timeout(const Duration(minutes: 5));
-
-      // إرسال الملف على دفعات لحساب نسبة التقدم
-      const chunk = 64 * 1024;
-      var sent = 0;
-      while (sent < bytes.length) {
-        final end = (sent + chunk) > bytes.length ? bytes.length : sent + chunk;
-        request.sink.add(bytes.sublist(sent, end));
-        sent = end;
-        onProgress?.call(sent / bytes.length);
-      }
-      await request.sink.close();
-
-      final streamed = await responseFuture;
+      final streamed =
+          await client.send(request).timeout(const Duration(minutes: 5));
       final res = await http.Response.fromStream(streamed);
       if (res.statusCode < 200 || res.statusCode >= 300) {
         throw BlompException(res.statusCode, res.body);
       }
+      onProgress?.call(1); // 100% فقط بعد تأكيد الخادم
       return url;
     } finally {
       client.close();
@@ -164,6 +152,32 @@ class BlompUploader {
 
   static String _hex(List<int> bytes) =>
       bytes.map((b) => b.toRadixString(16).padLeft(2, '0')).join();
+}
+
+/// طلب يقرأ الملف دفعة دفعة حسب سرعة الشبكة، فتعكس النسبة ما أُرسل فعلاً.
+class _ProgressRequest extends http.BaseRequest {
+  _ProgressRequest(super.method, super.url, this.bytes, this.onProgress);
+
+  final Uint8List bytes;
+  final void Function(double fraction)? onProgress;
+
+  @override
+  http.ByteStream finalize() {
+    super.finalize();
+    return http.ByteStream(_chunks());
+  }
+
+  // المولّد يتوقف عند yield حتى يطلب الاتصال الدفعة التالية
+  Stream<List<int>> _chunks() async* {
+    const chunk = 16 * 1024;
+    for (var start = 0; start < bytes.length; start += chunk) {
+      final end =
+          start + chunk > bytes.length ? bytes.length : start + chunk;
+      yield Uint8List.sublistView(bytes, start, end);
+      // تبقى أقل من 100% إلى أن يرد الخادم
+      onProgress?.call(end / bytes.length * 0.99);
+    }
+  }
 }
 
 class BlompException implements Exception {
