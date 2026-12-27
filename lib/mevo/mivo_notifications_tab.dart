@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 
 import '../mivo/mivo_account_info.dart';
 import '../mivo/mivo_firebase.dart';
+import '../mivo/mivo_follows.dart';
 import 'mifo_comment_actions.dart';
 import 'mifo_profile_tab.dart';
 import 'mifo_screen.dart';
@@ -87,7 +88,7 @@ class _MivoNotificationsTabState extends State<MivoNotificationsTab> {
     super.dispose();
   }
 
-  // 0 = الكل، 1 = الإعجابات، 2 = التعليقات
+  // 0 = الكل، 1 = الإعجابات، 2 = التعليقات، 3 = المتابعون
   int _filter = 0;
 
   @override
@@ -121,8 +122,11 @@ class _MivoNotificationsTabState extends State<MivoNotificationsTab> {
   }
 
   Widget _filters() {
-    const labels = ['الكل', 'الإعجابات', 'التعليقات'];
-    return Padding(
+    const labels = ['الكل', 'الإعجابات', 'التعليقات', 'المتابعون'];
+    // تمرير أفقي حتى لا تفيض الأزرار على الشاشات الضيقة
+    return SingleChildScrollView(
+      scrollDirection: Axis.horizontal,
+      reverse: true,
       padding: const EdgeInsets.fromLTRB(12, 2, 12, 8),
       child: Row(
         textDirection: TextDirection.rtl,
@@ -161,7 +165,8 @@ class _MivoNotificationsTabState extends State<MivoNotificationsTab> {
     final items = all.where((n) {
       if (_filter == 0) return true;
       final isComment = n.type == 'comment' || n.type == 'reply';
-      return _filter == 2 ? isComment : !isComment;
+      if (_filter == 3) return n.type == 'follow';
+      return _filter == 2 ? isComment : n.type == 'like';
     }).toList();
     if (items.isEmpty) return _EmptyNotices(key: ValueKey('empty$_filter'));
     return ListView.builder(
@@ -197,11 +202,14 @@ class _MivoNotificationsTabState extends State<MivoNotificationsTab> {
               )
             else
               const SizedBox.shrink(),
-            _NoticeTile(
-              key: const ValueKey('tile'),
-              notice: n,
-              profile: _profiles[n.fromUid],
-            ),
+            if (n.type == 'follow')
+              _FollowNoticeTile(notice: n, profile: _profiles[n.fromUid])
+            else
+              _NoticeTile(
+                key: const ValueKey('tile'),
+                notice: n,
+                profile: _profiles[n.fromUid],
+              ),
           ],
         );
       },
@@ -568,6 +576,63 @@ class _NoticeTileState extends State<_NoticeTile> {
   }
 }
 
+/// إشعار متابعة: صورة + اسم + «بدأ بمتابعتك» + زر رد المتابعة.
+class _FollowNoticeTile extends StatelessWidget {
+  const _FollowNoticeTile({required this.notice, required this.profile});
+
+  final _MivoNotice notice;
+  final MivoProfile? profile;
+
+  @override
+  Widget build(BuildContext context) {
+    final name = profile?.shownName.isNotEmpty == true
+        ? profile!.shownName
+        : 'مستخدم';
+    return InkWell(
+      onTap: notice.fromUid.isEmpty
+          ? null
+          : () => openMifoProfile(context, notice.fromUid),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+        child: Row(
+          textDirection: TextDirection.rtl,
+          children: [
+            MivoAvatar(profile: profile, radius: 24),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Directionality(
+                textDirection: TextDirection.rtl,
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      name,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                          color: Colors.white,
+                          fontWeight: FontWeight.w800,
+                          fontSize: 14),
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      'بدأ بمتابعتك · ${_formatTime(notice.time)}',
+                      style: const TextStyle(
+                          color: Colors.white70, fontSize: 13),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+            const SizedBox(width: 10),
+            MivoFollowButton(uid: notice.fromUid),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
 class _EmptyNotices extends StatelessWidget {
   const _EmptyNotices({super.key});
 
@@ -597,7 +662,7 @@ class _EmptyNotices extends StatelessWidget {
           ),
           const SizedBox(height: 6),
           const Text(
-            'ستظهر هنا الإعجابات والتعليقات',
+            'ستظهر هنا الإعجابات والتعليقات والمتابعات',
             textDirection: TextDirection.rtl,
             style: TextStyle(color: Colors.white54, fontSize: 13),
           ),

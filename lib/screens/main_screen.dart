@@ -2,6 +2,7 @@ import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
 import 'home_screen.dart';
 import 'profile_screen.dart';
+import 'channels_screen.dart';
 import 'unread.dart';
 import 'chat_text_scale.dart';
 
@@ -58,7 +59,8 @@ class _MainScreenState extends State<MainScreen> {
         body: Stack(
           children: [
             _tab(0, const HomeScreen()),
-            _tab(1, const ProfileScreen()),
+            _tab(1, const ChannelsScreen()),
+            _tab(2, const ProfileScreen()),
           ],
         ),
         bottomNavigationBar: Builder(
@@ -119,6 +121,11 @@ class _MainScreenState extends State<MainScreen> {
                         ),
                       ),
                       label: 'المحادثات',
+                    ),
+                    const NavigationDestination(
+                      icon: Icon(Icons.campaign_outlined),
+                      selectedIcon: Icon(Icons.campaign_rounded),
+                      label: 'القنوات',
                     ),
                     const NavigationDestination(
                       icon: Icon(Icons.account_circle_outlined),

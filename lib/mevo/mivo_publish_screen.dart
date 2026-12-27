@@ -24,6 +24,8 @@ class _MivoPublishScreenState extends State<MivoPublishScreen> {
   File? _file;
   VideoPlayerController? _preview;
   bool _busy = false;
+  // true أثناء ضغط الفيديو، ثم false عند بدء الرفع
+  bool _compressing = false;
   String? _error;
   double _fraction = 0;
 
@@ -90,6 +92,7 @@ class _MivoPublishScreenState extends State<MivoPublishScreen> {
     _preview?.pause();
     setState(() {
       _busy = true;
+      _compressing = true;
       _error = null;
       _fraction = 0;
     });
@@ -100,8 +103,16 @@ class _MivoPublishScreenState extends State<MivoPublishScreen> {
         title: _titleCtrl.text.trim(),
         description: _descCtrl.text.trim(),
         hashtags: MivoPublisher.parseHashtags(_tagsCtrl.text),
-        onProgress: (f) {
+        onCompressProgress: (f) {
           if (mounted) setState(() => _fraction = f);
+        },
+        onProgress: (f) {
+          if (mounted) {
+            setState(() {
+              _compressing = false;
+              _fraction = f;
+            });
+          }
         },
       );
       if (!mounted) return;
@@ -354,7 +365,11 @@ class _MivoPublishScreenState extends State<MivoPublishScreen> {
             onPressed: _busy ? null : _publish,
             icon: const Icon(Icons.arrow_upward_rounded, size: 20),
             label: Text(
-              _busy ? 'جارٍ الرفع ${(_fraction * 100).round()}%' : 'نشر',
+              _busy
+                  ? (_compressing
+                      ? 'جارٍ ضغط الفيديو ${(_fraction * 100).round()}%'
+                      : 'جارٍ الرفع ${(_fraction * 100).round()}%')
+                  : 'نشر',
               style:
                   const TextStyle(fontSize: 16, fontWeight: FontWeight.w800),
             ),

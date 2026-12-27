@@ -1,0 +1,54 @@
+{
+  "channels": {
+    ".read": "auth != null",
+    "$id": {
+      ".write": "auth != null && ((!data.exists() && newData.child('ownerUid').val() === auth.uid) || data.child('ownerUid').val() === auth.uid)",
+      ".validate": "newData.hasChildren(['name', 'ownerUid', 'createdAt', 'followers'])",
+      "ownerUid": { ".validate": "newData.val() === auth.uid" },
+      "name": { ".validate": "newData.isString() && newData.val().length > 0 && newData.val().length <= 40" },
+      "description": { ".validate": "newData.isString() && newData.val().length <= 200" },
+      "followers": {
+        ".write": "auth != null",
+        ".validate": "(!data.exists() && newData.val() === 0) || (newData.val() === data.val() + 1 && !root.child('channel_followers/' + $id + '/' + auth.uid).exists() && newData.parent().parent().parent().child('channel_followers/' + $id + '/' + auth.uid).exists()) || (newData.val() === data.val() - 1 && root.child('channel_followers/' + $id + '/' + auth.uid).exists() && !newData.parent().parent().parent().child('channel_followers/' + $id + '/' + auth.uid).exists())"
+      }
+    }
+  },
+  "user_channels": {
+    "$uid": {
+      ".read": "auth != null && auth.uid === $uid",
+      ".write": "auth != null && auth.uid === $uid"
+    }
+  },
+  "channel_followers": {
+    "$id": {
+      ".read": "auth != null && root.child('channels/' + $id + '/ownerUid').val() === auth.uid",
+      ".write": "auth != null && root.child('channels/' + $id + '/ownerUid').val() === auth.uid",
+      "$uid": {
+        ".read": "auth != null && auth.uid === $uid",
+        ".write": "auth != null && auth.uid === $uid"
+      }
+    }
+  },
+  "channel_posts": {
+    "$id": {
+      ".read": "auth != null",
+      ".write": "auth != null && root.child('channels/' + $id + '/ownerUid').val() === auth.uid",
+      "$post": {
+        ".validate": "newData.hasChildren(['text', 'at'])",
+        "text": { ".validate": "newData.isString() && newData.val().length > 0 && newData.val().length <= 4000" }
+      }
+    }
+  },
+  "channel_reactions": {
+    "$id": {
+      ".read": "auth != null",
+      ".write": "auth != null && root.child('channels/' + $id + '/ownerUid').val() === auth.uid",
+      "$post": {
+        "$uid": {
+          ".write": "auth != null && auth.uid === $uid && root.child('channel_posts/' + $id + '/' + $post).exists()",
+          ".validate": "newData.isString() && newData.val().length <= 8"
+        }
+      }
+    }
+  }
+}

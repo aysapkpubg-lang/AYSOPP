@@ -3,8 +3,11 @@ import 'dart:async';
 import 'package:firebase_database/firebase_database.dart';
 import 'package:flutter/material.dart';
 
+import '../mevo/mivo_follow_lists_screen.dart';
 import 'mivo_avatar_view.dart';
 import 'mivo_firebase.dart';
+import 'mivo_follows.dart';
+import 'mivo_privacy.dart';
 
 /// مسار بيانات مستخدم ميفو: حسابي يُقرأ من الملف الخاص (مسموح لصاحبه)،
 /// وحسابات الآخرين من النسخة العامة.
@@ -161,6 +164,10 @@ class MivoAccountInfo extends StatelessWidget {
                   ],
                   const SizedBox(height: 16),
                   _ProfileStats(key: ValueKey(targetUid), uid: targetUid),
+                  if (targetUid != MivoFirebase.currentUid) ...[
+                    const SizedBox(height: 16),
+                    MivoFollowButton(uid: targetUid, large: true),
+                  ],
                 ],
               ),
             );
@@ -171,7 +178,7 @@ class MivoAccountInfo extends StatelessWidget {
   }
 }
 
-/// أرقام الحساب من ميفو فقط: عدد الفيديوهات ومجموع الإعجابات والمشاهدات.
+/// أرقام الحساب من ميفو فقط، بترتيب تيك توك: يتابع، متابِعون، إعجابات.
 class _ProfileStats extends StatefulWidget {
   const _ProfileStats({super.key, required this.uid});
 
@@ -183,39 +190,44 @@ class _ProfileStats extends StatefulWidget {
 
 class _ProfileStatsState extends State<_ProfileStats> {
   StreamSubscription<DatabaseEvent>? _videosSub;
-  // لكل فيديو: اشتراك إعجاباته واشتراك مشاهداته
-  final Map<String, List<StreamSubscription<DatabaseEvent>>> _subs = {};
+  // لكل فيديو اشتراك إعجاباته
+  final Map<String, StreamSubscription<DatabaseEvent>> _subs = {};
   final Map<String, int> _likes = {};
-  final Map<String, int> _views = {};
+  StreamSubscription<DatabaseEvent>? _followingSub;
+  StreamSubscription<DatabaseEvent>? _followersSub;
+  int _following = 0;
+  int _followers = 0;
+  late final Stream<MivoPrivacy> _privacy = MivoPrivacy.watch(widget.uid);
 
   @override
   void initState() {
     super.initState();
     final db = MivoFirebase.db!;
+    _followingSub =
+        db.ref('mivo_following/${widget.uid}').onValue.listen((e) {
+      final n = MivoFollows.keysOf(e.snapshot.value).length;
+      if (mounted) setState(() => _following = n);
+    }, onError: (_) {});
+    _followersSub =
+        db.ref('mivo_followers/${widget.uid}').onValue.listen((e) {
+      final n = MivoFollows.keysOf(e.snapshot.value).length;
+      if (mounted) setState(() => _followers = n);
+    }, onError: (_) {});
     _videosSub =
         db.ref('mivo_user_videos/${widget.uid}').onValue.listen((e) {
       final raw = e.snapshot.value;
       final ids = raw is Map ? raw.keys.map((k) => '$k').toSet() : <String>{};
       for (final id in _subs.keys.toList()) {
         if (ids.contains(id)) continue;
-        for (final s in _subs.remove(id)!) {
-          s.cancel();
-        }
+        _subs.remove(id)!.cancel();
         _likes.remove(id);
-        _views.remove(id);
       }
       for (final id in ids) {
         if (_subs.containsKey(id)) continue;
-        _subs[id] = [
-          db.ref('mivo_likes/$id').onValue.listen((e) {
-            final v = e.snapshot.value;
-            if (mounted) setState(() => _likes[id] = v is Map ? v.length : 0);
-          }, onError: (_) {}),
-          db.ref('mivo_views/$id').onValue.listen((e) {
-            final v = e.snapshot.value;
-            if (mounted) setState(() => _views[id] = v is num ? v.toInt() : 0);
-          }, onError: (_) {}),
-        ];
+        _subs[id] = db.ref('mivo_likes/$id').onValue.listen((e) {
+          final v = e.snapshot.value;
+          if (mounted) setState(() => _likes[id] = v is Map ? v.length : 0);
+        }, onError: (_) {});
       }
       if (mounted) setState(() {});
     }, onError: (_) {});
@@ -224,18 +236,21 @@ class _ProfileStatsState extends State<_ProfileStats> {
   @override
   void dispose() {
     _videosSub?.cancel();
-    for (final list in _subs.values) {
-      for (final s in list) {
-        s.cancel();
-      }
+    _followingSub?.cancel();
+    _followersSub?.cancel();
+    for (final s in _subs.values) {
+      s.cancel();
     }
     super.dispose();
   }
 
   static int _sum(Map<String, int> m) => m.values.fold(0, (a, b) => a + b);
 
-  Widget _stat(int value, String label) {
-    return SizedBox(
+  Widget _stat(int value, String label, {VoidCallback? onTap}) {
+    return InkWell(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(10),
+      child: SizedBox(
       width: 92,
       child: Column(
         children: [
@@ -260,19 +275,48 @@ class _ProfileStatsState extends State<_ProfileStats> {
               style: const TextStyle(color: Colors.white54, fontSize: 12)),
         ],
       ),
+      ),
     );
   }
 
   @override
   Widget build(BuildContext context) {
-    return Row(
-      mainAxisAlignment: MainAxisAlignment.center,
-      textDirection: TextDirection.rtl,
-      children: [
-        _stat(_subs.length, 'فيديو'),
-        _stat(_sum(_likes), 'إعجاب'),
-        _stat(_sum(_views), 'مشاهدة'),
-      ],
+    final mine = widget.uid == MivoFollows.me;
+    return StreamBuilder<MivoPrivacy>(
+      stream: _privacy,
+      builder: (_, snap) {
+        // غير المالك لا يضغط قبل معرفة الخصوصية، ولا على القائمة المخفية
+        final p = snap.data ?? (snap.hasError ? const MivoPrivacy() : null);
+        final canFollowing = mine || (p != null && !p.hideFollowing);
+        final canFollowers = mine || (p != null && !p.hideFollowers);
+
+        void hiddenNotice(String what) {
+          ScaffoldMessenger.of(context)
+            ..hideCurrentSnackBar()
+            ..showSnackBar(SnackBar(
+              behavior: SnackBarBehavior.floating,
+              content: Text('قائمة $what مخفية من قبل صاحب الحساب'),
+            ));
+        }
+
+        return Row(
+          mainAxisAlignment: MainAxisAlignment.center,
+          textDirection: TextDirection.rtl,
+          children: [
+            _stat(_following, 'يتابع', onTap: () {
+              if (p == null) return;
+              if (!canFollowing) return hiddenNotice('«يتابع»');
+              openMivoFollowLists(context, widget.uid);
+            }),
+            _stat(_followers, 'متابِعون', onTap: () {
+              if (p == null) return;
+              if (!canFollowers) return hiddenNotice('المتابِعين');
+              openMivoFollowLists(context, widget.uid, initialTab: 1);
+            }),
+            _stat(_sum(_likes), 'إعجاب'),
+          ],
+        );
+      },
     );
   }
 }

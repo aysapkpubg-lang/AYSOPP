@@ -2,6 +2,8 @@ import 'dart:io';
 import 'dart:math';
 
 import 'package:firebase_database/firebase_database.dart';
+import 'package:flutter/services.dart';
+import 'package:path_provider/path_provider.dart';
 
 import 'blomp_uploader.dart';
 import 'mivo_firebase.dart';
@@ -23,6 +25,38 @@ class MivoPublisher {
   /// الحد الأقصى لمدة الفيديو بالثواني.
   static const int maxSeconds = 60;
 
+  static const _compressChannel = MethodChannel('aysopp/video_compress');
+
+  /// يضغط الفيديو إلى 720 في الضلع الأقصر (عبر كود Android الأصلي).
+  /// إذا كان الفيديو بجودة 720 أو أقل يعود الملف نفسه دون ضغط.
+  static Future<File> _compressTo720(
+    File file,
+    void Function(double fraction)? onProgress,
+  ) async {
+    final tmp = await getTemporaryDirectory();
+    final output =
+        '${tmp.path}/mivo_720_${DateTime.now().microsecondsSinceEpoch}.mp4';
+    _compressChannel.setMethodCallHandler((call) async {
+      if (call.method == 'progress' && onProgress != null) {
+        onProgress((call.arguments as num).toDouble());
+      }
+    });
+    try {
+      final path = await _compressChannel.invokeMethod<String>(
+        'compress',
+        {'path': file.path, 'output': output},
+      );
+      if (path == null || path.isEmpty) {
+        throw const MivoPublishException('تعذر ضغط الفيديو');
+      }
+      return File(path);
+    } on PlatformException {
+      throw const MivoPublishException('تعذر ضغط الفيديو');
+    } finally {
+      _compressChannel.setMethodCallHandler(null);
+    }
+  }
+
   /// يرفع الفيديو ويحفظه، ويعيد معرّف الفيديو الجديد.
   static Future<String> publish({
     required File file,
@@ -31,6 +65,7 @@ class MivoPublisher {
     required List<String> hashtags,
     required int durationMs,
     void Function(double fraction)? onProgress,
+    void Function(double fraction)? onCompressProgress,
   }) async {
     await MivoFirebase.init();
     final uid = MivoFirebase.currentUid;
@@ -45,7 +80,8 @@ class MivoPublisher {
     }
     final videoKey = 'mivo/videos/$uid/$id.mp4';
 
-    final bytes = await file.readAsBytes();
+    final compressed = await _compressTo720(file, onCompressProgress);
+    final bytes = await compressed.readAsBytes();
     try {
       await BlompUploader.upload(
         key: videoKey,
@@ -55,7 +91,15 @@ class MivoPublisher {
       );
     } on BlompException catch (e) {
       throw MivoPublishException('فشل رفع الفيديو (${e.statusCode})');
+    } finally {
+      // الملف المضغوط مؤقت: يُحذف سواء نجح الرفع أو فشل
+      if (compressed.path != file.path) {
+        try {
+          await compressed.delete();
+        } catch (_) {}
+      }
     }
+
 
     // غلاف الفيديو: لحظة عشوائية من الفيديو، ولا تتجاوز آخر ثانية منه
     final maxCover = durationMs > 1000 ? durationMs - 1000 : 0;

@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../mivo/mivo_firebase.dart';
+import '../mivo/mivo_privacy.dart';
 import '../screens/motion.dart';
 import '../screens/system_gate.dart';
 import 'mivo_edit_profile_screen.dart';
@@ -34,8 +35,7 @@ class MifoSettingsScreen extends StatelessWidget {
           padding: const EdgeInsets.all(16),
           children: [
             const _SectionTitle('خصوصية'),
-            const _SettingRow(
-                icon: Icons.lock_outline_rounded, title: 'قريباً'),
+            const _PrivacySwitches(),
             const SizedBox(height: 24),
             const _SectionTitle('الواجهة'),
             const _SettingRow(icon: Icons.palette_outlined, title: 'قريباً'),
@@ -82,6 +82,76 @@ class MifoSettingsScreen extends StatelessWidget {
     if (ok != true) return;
     await switchSystem(null);
     await MivoAuth.signOut();
+  }
+}
+
+/// مفتاحا إظهار قائمتي المتابِعين و«يتابع» للآخرين.
+class _PrivacySwitches extends StatefulWidget {
+  const _PrivacySwitches();
+
+  @override
+  State<_PrivacySwitches> createState() => _PrivacySwitchesState();
+}
+
+class _PrivacySwitchesState extends State<_PrivacySwitches> {
+  late final Stream<MivoPrivacy> _privacy =
+      MivoPrivacy.watch(MivoFirebase.currentUid ?? '');
+
+  Future<void> _set(String field, bool show) async {
+    final messenger = ScaffoldMessenger.of(context);
+    try {
+      await MivoPrivacy.set(field, !show);
+    } catch (_) {
+      messenger.showSnackBar(
+        const SnackBar(content: Text('تعذر حفظ الخصوصية')),
+      );
+    }
+  }
+
+  Widget _row(IconData icon, String title, String field, bool? hidden,
+      Object? error) {
+    return Container(
+      margin: const EdgeInsets.only(bottom: 8),
+      decoration: BoxDecoration(
+        color: Colors.white10,
+        borderRadius: BorderRadius.circular(16),
+      ),
+      child: Material(
+        type: MaterialType.transparency,
+        child: SwitchListTile(
+          secondary: Icon(icon, color: Colors.white),
+          title: Text(title, style: const TextStyle(color: Colors.white)),
+          subtitle: Text(
+            hidden == null
+                ? (error == null ? 'جارٍ التحميل…' : 'تعذر التحميل: $error')
+                : (hidden ? 'مخفية عن الآخرين' : 'ظاهرة للجميع'),
+            style: const TextStyle(color: Colors.white54, fontSize: 12),
+          ),
+          activeColor: Colors.black,
+          activeTrackColor: Colors.white,
+          value: !(hidden ?? false),
+          onChanged: hidden == null ? null : (v) => _set(field, v),
+        ),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return StreamBuilder<MivoPrivacy>(
+      stream: _privacy,
+      builder: (context, snap) {
+        final p = snap.data;
+        return Column(
+          children: [
+            _row(Icons.group_outlined, 'إظهار المتابِعين', 'hideFollowers',
+                p?.hideFollowers, snap.error),
+            _row(Icons.person_add_alt_outlined, 'إظهار قائمة «يتابع»',
+                'hideFollowing', p?.hideFollowing, snap.error),
+          ],
+        );
+      },
+    );
   }
 }
 

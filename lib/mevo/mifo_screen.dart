@@ -7,6 +7,7 @@ import 'package:video_player/video_player.dart';
 import '../mivo/mivo_account_info.dart';
 import '../mivo/blomp_uploader.dart';
 import '../mivo/mivo_firebase.dart';
+import '../mivo/mivo_follows.dart';
 import 'mifo_comments_sheet.dart';
 import 'mivo_notifications_tab.dart';
 import 'mivo_publish_screen.dart';
@@ -25,7 +26,7 @@ class _MifoScreenState extends State<MifoScreen> {
   int _tab = 0;
 
   Future<void> _onDestinationSelected(int i) async {
-    // ترتيب الأزرار الآن: 0 حسابي، 1 الإشعارات، 2 نشر، 3 ميفو
+    // ترتيب الأزرار الآن: 0 حسابي، 1 الإشعارات، 2 نشر، 3 اتابعه، 4 ميفو
     // زر النشر ليس تبويباً: يفتح شاشة النشر ويبقى التبويب الحالي كما هو
     if (i == 2) {
       mifoOpenProfiles.value++; // يوقف الفيديو خلف شاشة النشر
@@ -35,8 +36,8 @@ class _MifoScreenState extends State<MifoScreen> {
       mifoOpenProfiles.value--;
       return;
     }
-    // _tab الداخلي: 0 ميفو، 1 الإشعارات، 2 حسابي
-    setState(() => _tab = i == 3 ? 0 : (i == 1 ? 1 : 2));
+    // _tab الداخلي: 0 ميفو، 1 الإشعارات، 2 حسابي، 3 اتابعه
+    setState(() => _tab = i == 4 ? 0 : (i == 3 ? 3 : (i == 1 ? 1 : 2)));
   }
 
   @override
@@ -56,11 +57,19 @@ class _MifoScreenState extends State<MifoScreen> {
           const MivoNotificationsTab(),
           // قسم حسابي: صفحة حساب بأسلوب تيك توك
           const MifoProfileTab(),
+          // قسم اتابعه: فيديوهات المتابَعين فقط
+          ValueListenableBuilder<int>(
+            valueListenable: mifoOpenProfiles,
+            builder: (_, covered, __) => _MifoFeed(
+              active: _tab == 3 && covered == 0,
+              lockFollowing: true,
+            ),
+          ),
         ],
       ),
       bottomNavigationBar: _MifoNavBar(
-        // _tab: 0 ميفو، 1 الإشعارات، 2 حسابي
-        selected: _tab == 0 ? 3 : (_tab == 1 ? 1 : 0),
+        // _tab: 0 ميفو، 1 الإشعارات، 2 حسابي، 3 اتابعه
+        selected: _tab == 0 ? 4 : (_tab == 3 ? 3 : (_tab == 1 ? 1 : 0)),
         onSelected: _onDestinationSelected,
       ),
     );
@@ -89,7 +98,8 @@ class _MifoNavBar extends StatelessWidget {
               _item(1, Icons.notifications_none_rounded,
                   Icons.notifications_rounded, 'الإشعارات'),
               _publishButton(),
-              _item(3, Icons.home_outlined, Icons.home_rounded, 'ميفو'),
+              _item(3, Icons.group_outlined, Icons.group_rounded, 'اتابعه'),
+              _item(4, Icons.home_outlined, Icons.home_rounded, 'ميفو'),
             ],
           ),
         ),
@@ -154,9 +164,11 @@ class _MifoNavBar extends StatelessWidget {
 
 /// قائمة الفيديوهات في ميفو، من mivo_videos.
 class _MifoFeed extends StatefulWidget {
-  const _MifoFeed({required this.active});
+  const _MifoFeed({required this.active, this.lockFollowing = false});
 
   final bool active;
+  // قسم «اتابعه»: فيديوهات المتابَعين فقط، بلا تبويبي الأعلى
+  final bool lockFollowing;
 
   @override
   State<_MifoFeed> createState() => _MifoFeedState();
@@ -166,11 +178,40 @@ class _MifoFeedState extends State<_MifoFeed> {
   StreamSubscription<DatabaseEvent>? _sub;
   List<String>? _ids;
   int _page = 0;
+  // صاحب كل فيديو، لتصفية تبويب "متابَعين"
+  Map<String, String> _owners = {};
+  bool _onlyFollowing = false;
+  // لقطة من أتابعهم عند فتح التبويب: لا يقفز الفيديو إن ألغيت متابعة أثناء المشاهدة
+  Set<String>? _followingSnapshot;
 
   @override
   void initState() {
     super.initState();
     _bind();
+    if (widget.lockFollowing) {
+      _onlyFollowing = true;
+      _followingSnapshot = MivoFollows.following.value;
+    }
+    MivoFollows.following.addListener(_onFollowing);
+    MivoFollows.start();
+  }
+
+  void _onFollowing() {
+    final now = MivoFollows.following.value;
+    // أول تحميل، أو تغيّر الحساب، أو القائمة كانت فارغة
+    if (now == null || (_followingSnapshot?.isEmpty ?? true)) {
+      if (mounted) setState(() => _followingSnapshot = now);
+    }
+  }
+
+  void _selectFeed(bool onlyFollowing) {
+    if (widget.lockFollowing) return;
+    if (onlyFollowing == _onlyFollowing) return;
+    setState(() {
+      _onlyFollowing = onlyFollowing;
+      _followingSnapshot = MivoFollows.following.value;
+      _page = 0;
+    });
   }
 
   Future<void> _bind() async {
@@ -179,37 +220,122 @@ class _MifoFeedState extends State<_MifoFeed> {
     _sub = MivoFirebase.db!.ref('mivo_videos').onValue.listen((e) {
       final raw = e.snapshot.value;
       final ids = <String>[];
+      final owners = <String, String>{};
       if (raw is Map) {
-        for (final key in raw.keys) {
+        raw.forEach((key, value) {
           ids.add(key.toString());
-        }
+          if (value is Map) owners[key.toString()] = '${value['ownerId'] ?? ''}';
+        });
       }
-      if (mounted) setState(() => _ids = ids);
+      if (mounted) {
+        setState(() {
+          _ids = ids;
+          _owners = owners;
+        });
+      }
     });
   }
 
   @override
   void dispose() {
+    MivoFollows.following.removeListener(_onFollowing);
     _sub?.cancel();
     super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
-    final ids = _ids;
+    return Stack(
+      fit: StackFit.expand,
+      children: [
+        AnimatedSwitcher(
+          duration: const Duration(milliseconds: 200),
+          child: KeyedSubtree(
+            key: ValueKey(_onlyFollowing),
+            child: _videos(),
+          ),
+        ),
+        // تبويبا أعلى الفيديو كما في تيك توك
+        if (!widget.lockFollowing) Positioned(
+          top: 0,
+          left: 0,
+          right: 0,
+          child: SafeArea(
+            bottom: false,
+            child: Row(
+              textDirection: TextDirection.rtl,
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                _feedTab('متابَعين', true),
+                _feedTab('لك', false),
+              ],
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _feedTab(String label, bool value) {
+    final on = _onlyFollowing == value;
+    return GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onTap: () => _selectFeed(value),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text(
+              label,
+              style: TextStyle(
+                color: on ? Colors.white : Colors.white60,
+                fontSize: 16,
+                fontWeight: on ? FontWeight.w800 : FontWeight.w600,
+                shadows: const [Shadow(color: Colors.black87, blurRadius: 8)],
+              ),
+            ),
+            const SizedBox(height: 4),
+            AnimatedContainer(
+              duration: const Duration(milliseconds: 180),
+              width: on ? 24 : 0,
+              height: 2.5,
+              color: Colors.white,
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _videos() {
+    var ids = _ids;
+    if (ids != null && _onlyFollowing) {
+      final mine = _followingSnapshot;
+      ids = mine == null
+          ? null
+          : ids.where((id) => mine.contains(_owners[id])).toList();
+    }
     if (ids == null) {
       return const Center(child: CircularProgressIndicator(color: Colors.white));
     }
-    if (ids.isEmpty) return const _EmptyFeed();
+    if (ids.isEmpty) {
+      return _EmptyFeed(
+        message: _onlyFollowing
+            ? 'تابع حسابات لترى فيديوهاتهم هنا'
+            : 'لا توجد فيديوهات بعد',
+      );
+    }
+    final list = ids;
     return PageView.builder(
       scrollDirection: Axis.vertical,
-      // يجهّز الفيديو التالي مسبقاً ليبدأ دون انتظار
-      allowImplicitScrolling: true,
+      // لا تُبنى الصفحات المجاورة مسبقاً: كل فيديو مجاور يُحمَّل بيانات دون أن يراه المستخدم
+      allowImplicitScrolling: false,
       onPageChanged: (i) => setState(() => _page = i),
-      itemCount: ids.length,
+      itemCount: list.length,
       itemBuilder: (_, i) => _MifoVideoPage(
-        key: ValueKey(ids[i]),
-        videoId: ids[i],
+        key: ValueKey(list[i]),
+        videoId: list[i],
         active: widget.active && i == _page,
       ),
     );
@@ -217,19 +343,23 @@ class _MifoFeedState extends State<_MifoFeed> {
 }
 
 class _EmptyFeed extends StatelessWidget {
-  const _EmptyFeed();
+  const _EmptyFeed({required this.message});
+
+  final String message;
 
   @override
   Widget build(BuildContext context) {
-    return const Center(
+    return Center(
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
-          Icon(Icons.video_library_outlined, size: 56, color: Colors.white38),
-          SizedBox(height: 12),
+          const Icon(Icons.video_library_outlined,
+              size: 56, color: Colors.white38),
+          const SizedBox(height: 12),
           Text(
-            'لا توجد فيديوهات بعد',
-            style: TextStyle(color: Colors.white70, fontSize: 15),
+            message,
+            textDirection: TextDirection.rtl,
+            style: const TextStyle(color: Colors.white70, fontSize: 15),
           ),
         ],
       ),
@@ -269,6 +399,10 @@ class _MifoVideoPageState extends State<_MifoVideoPage> {
   bool _liked = false;
   int _commentCount = 0;
   bool _heartPop = false;
+  // بيانات الفيديو تُقرأ مبكراً، أما تحميل الفيديو نفسه فيبدأ عندما يصبح ظاهراً فقط
+  String? _videoKey;
+  String? _legacyUrl;
+  bool _loadingVideo = false;
 
   @override
   void initState() {
@@ -300,21 +434,16 @@ class _MifoVideoPageState extends State<_MifoVideoPage> {
       setState(() => _commentCount = raw is Map ? raw.length : 0);
     });
 
-    // الفيديوهات الجديدة تحفظ مساره (videoKey)، ويُولَّد رابط مؤقت عند التشغيل
+    // الفيديوهات الجديدة تحفظ مساره (videoKey)، والرابط المؤقت يُولَّد عند التحميل الفعلي
     final snap = await db.ref('mivo_videos/${widget.videoId}').get();
     final data = snap.value;
     if (!mounted) return;
-    String? url;
     if (data is Map) {
       final key = data['videoKey'];
       final legacy = data['videoUrl'];
-      if (key is String && key.isNotEmpty) {
-        url = await BlompUploader.presignGet(key, expiresSeconds: 3600);
-      } else if (legacy is String && legacy.isNotEmpty) {
-        url = legacy;
-      }
+      if (key is String && key.isNotEmpty) _videoKey = key;
+      if (legacy is String && legacy.isNotEmpty) _legacyUrl = legacy;
     }
-    if (!mounted) return;
     if (data is Map) {
       final title = (data['title'] ?? '').toString().trim();
       final description = (data['description'] ?? '').toString().trim();
@@ -329,6 +458,26 @@ class _MifoVideoPageState extends State<_MifoVideoPage> {
       setState(() => _caption =
           [title, description, tags].where((s) => s.isNotEmpty).join('\n'));
     }
+    if (_videoKey == null && _legacyUrl == null) {
+      setState(() => _failed = true);
+      return;
+    }
+    if (widget.active) _loadVideo();
+  }
+
+  // يبدأ تحميل الفيديو مرة واحدة فقط، وللفيديو الظاهر فقط
+  Future<void> _loadVideo() async {
+    if (_controller != null || _loadingVideo) return;
+    _loadingVideo = true;
+    String? url;
+    final key = _videoKey;
+    if (key != null) {
+      url = await BlompUploader.presignGet(key, expiresSeconds: 3600);
+    } else {
+      url = _legacyUrl;
+    }
+    _loadingVideo = false;
+    if (!mounted) return;
     if (url == null) {
       setState(() => _failed = true);
       return;
@@ -365,6 +514,10 @@ class _MifoVideoPageState extends State<_MifoVideoPage> {
     if (oldWidget.active == widget.active) return;
     if (widget.active) {
       _paused = false;
+      // الصفحة لم تُحمَّل بعد لأنها كانت مجاورة: نبدأ تحميلها الآن
+      if (_controller == null && (_videoKey != null || _legacyUrl != null)) {
+        _loadVideo();
+      }
       _playIfActive();
     } else if (_ready) {
       _controller?.pause();
@@ -806,13 +959,23 @@ class _PublisherRowState extends State<_PublisherRow> {
       behavior: HitTestBehavior.opaque,
       onTap: () => openMifoProfile(context, p.uid),
       child: widget.avatarOnly
-          ? Container(
-              padding: const EdgeInsets.all(1.5),
-              decoration: const BoxDecoration(
-                color: Colors.white,
-                shape: BoxShape.circle,
-              ),
-              child: MivoAvatar(profile: p, radius: 23),
+          ? Stack(
+              alignment: Alignment.bottomCenter,
+              children: [
+                // الحشوة السفلية تُبقي (+) داخل حدود اللمس
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 11),
+                  child: Container(
+                    padding: const EdgeInsets.all(1.5),
+                    decoration: const BoxDecoration(
+                      color: Colors.white,
+                      shape: BoxShape.circle,
+                    ),
+                    child: MivoAvatar(profile: p, radius: 23),
+                  ),
+                ),
+                MivoFollowBadge(uid: p.uid),
+              ],
             )
           : Text(
               p.shownName,

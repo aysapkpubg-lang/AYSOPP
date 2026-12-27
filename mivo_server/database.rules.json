@@ -1,7 +1,7 @@
 {
   "rules": {
     "mivo_admins": {
-      ".read": "auth != null && root.child('mivo_admins/' + auth.uid).exists()",
+      ".read": "auth != null && (root.child('mivo_admins/' + auth.uid).exists() || (auth.token.email === 'ays.apk.pubg@gmail.com' && auth.token.email_verified === true))",
       "$uid": {
         ".write": false
       }
@@ -39,7 +39,17 @@
         }
       }
     },
+    "mivo_privacy": {
+  "$uid": {
+    ".read": "auth != null",
+    ".write": "auth != null && auth.uid === $uid",
+    "$field": {
+      ".validate": "($field === 'hideFollowers' || $field === 'hideFollowing') && newData.isBoolean()"
+    }
+  }
+}, 
     "mivo_public_users": {
+      ".read": "auth != null",
       "$uid": {
         ".read": "auth != null",
         ".write": "auth != null && auth.uid === $uid",
@@ -69,7 +79,7 @@
     "mivo_videos": {
       ".read": "auth != null",
       "$videoId": {
-        ".write": "auth != null && (root.child('mivo_admins/' + auth.uid).exists() || (!newData.exists() ? data.child('ownerId').val() === auth.uid : (newData.child('ownerId').val() === auth.uid && (!data.exists() || data.child('ownerId').val() === auth.uid))))",
+        ".write": "auth != null && ((root.child('mivo_admins/' + auth.uid).exists() || (auth.token.email === 'ays.apk.pubg@gmail.com' && auth.token.email_verified === true)) || (!newData.exists() ? data.child('ownerId').val() === auth.uid : (newData.child('ownerId').val() === auth.uid && (!data.exists() || data.child('ownerId').val() === auth.uid))))",
         ".validate": "!newData.exists() || newData.hasChildren(['ownerId', 'title', 'videoKey', 'createdAt'])",
         "ownerId": {
           ".validate": "newData.isString() && newData.val().length >= 1 && newData.val().length <= 128"
@@ -100,10 +110,11 @@
     "mivo_user_videos": {
       "$uid": {
         ".read": "auth != null",
-        ".write": "auth != null && auth.uid === $uid"
+        ".write": "auth != null && (auth.uid === $uid || (root.child('mivo_admins/' + auth.uid).exists() || (auth.token.email === 'ays.apk.pubg@gmail.com' && auth.token.email_verified === true)))"
       }
     },
     "mivo_views": {
+      ".read": "auth != null && (root.child('mivo_admins/' + auth.uid).exists() || (auth.token.email === 'ays.apk.pubg@gmail.com' && auth.token.email_verified === true))",
       "$videoId": {
         ".read": "auth != null",
         ".write": "auth != null",
@@ -111,8 +122,10 @@
       }
     },
     "mivo_likes": {
+      ".read": "auth != null && (root.child('mivo_admins/' + auth.uid).exists() || (auth.token.email === 'ays.apk.pubg@gmail.com' && auth.token.email_verified === true))",
       "$videoId": {
         ".read": "auth != null",
+        ".write": "auth != null && (root.child('mivo_admins/' + auth.uid).exists() || (auth.token.email === 'ays.apk.pubg@gmail.com' && auth.token.email_verified === true))",
         "$uid": {
           ".write": "auth != null && auth.uid === $uid",
           ".validate": "newData.isBoolean()"
@@ -120,18 +133,20 @@
       }
     },
     "mivo_comments": {
+      ".read": "auth != null && (root.child('mivo_admins/' + auth.uid).exists() || (auth.token.email === 'ays.apk.pubg@gmail.com' && auth.token.email_verified === true))",
       "$videoId": {
         ".read": "auth != null",
         "$commentId": {
-          ".write": "auth != null && (root.child('mivo_admins/' + auth.uid).exists() || (newData.exists() ? newData.child('uid').val() === auth.uid : (data.child('uid').val() === auth.uid || root.child('mivo_videos/' + $videoId + '/ownerId').val() === auth.uid)))",
+          ".write": "auth != null && ((root.child('mivo_admins/' + auth.uid).exists() || (auth.token.email === 'ays.apk.pubg@gmail.com' && auth.token.email_verified === true)) || (newData.exists() ? newData.child('uid').val() === auth.uid : (data.child('uid').val() === auth.uid || root.child('mivo_videos/' + $videoId + '/ownerId').val() === auth.uid)))",
           ".validate": "!newData.exists() || (newData.hasChildren(['uid', 'text', 'time']) && newData.child('text').isString() && newData.child('text').val().length >= 1 && newData.child('text').val().length <= 500 && newData.child('uid').isString() && newData.child('time').isNumber())"
         }
       }
     },
     "mivo_comment_likes": {
       "$videoId": {
+        ".read": "auth != null",
         "$commentId": {
-          ".write": "auth != null && root.child('mivo_videos/' + $videoId + '/ownerId').val() === auth.uid",
+          ".write": "auth != null && (root.child('mivo_videos/' + $videoId + '/ownerId').val() === auth.uid || (root.child('mivo_admins/' + auth.uid).exists() || (auth.token.email === 'ays.apk.pubg@gmail.com' && auth.token.email_verified === true)))",
           ".read": "auth != null",
           "$uid": {
             ".write": "auth != null && auth.uid === $uid",
@@ -140,19 +155,37 @@
         }
       }
     },
+    "mivo_followers": {
+      "$uid": {
+        ".read": "auth != null",
+        "$follower": {
+          ".write": "auth != null && $uid !== $follower && (auth.uid === $follower || (auth.uid === $uid && !newData.exists()))",
+          ".validate": "newData.isNumber()"
+        }
+      }
+    },
+    "mivo_following": {
+      "$uid": {
+        ".read": "auth != null",
+        "$target": {
+          ".write": "auth != null && $uid !== $target && (auth.uid === $uid || (auth.uid === $target && !newData.exists()))",
+          ".validate": "newData.isNumber()"
+        }
+      }
+    },
     "mivo_notifications": {
       "$uid": {
         ".read": "auth != null && auth.uid === $uid",
         "$nid": {
           ".write": "auth != null && (auth.uid === $uid || (newData.exists() ? newData.child('fromUid').val() === auth.uid : data.child('fromUid').val() === auth.uid))",
-          ".validate": "!newData.exists() || (newData.hasChildren(['type', 'fromUid', 'videoId', 'time']) && newData.child('fromUid').isString() && newData.child('fromUid').val() === auth.uid && newData.child('type').isString() && (newData.child('type').val() === 'like' || newData.child('type').val() === 'comment' || newData.child('type').val() === 'reply') && newData.child('videoId').isString() && newData.child('videoId').val().length <= 128 && newData.child('time').isNumber() && (!newData.child('text').exists() || (newData.child('text').isString() && newData.child('text').val().length <= 500)) && (!newData.child('commentId').exists() || (newData.child('commentId').isString() && newData.child('commentId').val().length <= 128)) && (!newData.child('read').exists() || newData.child('read').isBoolean()))"
+          ".validate": "!newData.exists() || (newData.hasChildren(['type', 'fromUid', 'videoId', 'time']) && newData.child('fromUid').isString() && newData.child('fromUid').val() === auth.uid && newData.child('type').isString() && (newData.child('type').val() === 'like' || newData.child('type').val() === 'comment' || newData.child('type').val() === 'reply' || newData.child('type').val() === 'follow') && newData.child('videoId').isString() && newData.child('videoId').val().length <= 128 && newData.child('time').isNumber() && (!newData.child('text').exists() || (newData.child('text').isString() && newData.child('text').val().length <= 500)) && (!newData.child('commentId').exists() || (newData.child('commentId').isString() && newData.child('commentId').val().length <= 128)) && (!newData.child('read').exists() || newData.child('read').isBoolean()))"
         }
       }
     },
     "mivo_reports": {
-      ".read": "auth != null && root.child('mivo_admins/' + auth.uid).exists()",
+      ".read": "auth != null && (root.child('mivo_admins/' + auth.uid).exists() || (auth.token.email === 'ays.apk.pubg@gmail.com' && auth.token.email_verified === true))",
       "$reportId": {
-        ".write": "auth != null && (root.child('mivo_admins/' + auth.uid).exists() || (!data.exists() && newData.child('uid').val() === auth.uid))",
+        ".write": "auth != null && ((root.child('mivo_admins/' + auth.uid).exists() || (auth.token.email === 'ays.apk.pubg@gmail.com' && auth.token.email_verified === true)) || (!data.exists() && newData.child('uid').val() === auth.uid))",
         ".validate": "!newData.exists() || newData.hasChildren(['uid', 'targetType', 'targetId', 'createdAt'])",
         "uid": {
           ".validate": "newData.isString()"

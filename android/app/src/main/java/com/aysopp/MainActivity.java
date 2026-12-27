@@ -233,6 +233,25 @@ public class MainActivity extends FlutterActivity {
     // قناة الرسائل الصوتية
     voice = new VoiceChannel(this, flutterEngine.getDartExecutor().getBinaryMessenger());
 
+    // قناة ضغط فيديو ميفو قبل الرفع: تُرجع المسار الناتج، وترسل نسبة التقدم كاستدعاء "progress"
+    final MethodChannel compressChannel =
+        new MethodChannel(flutterEngine.getDartExecutor().getBinaryMessenger(), "aysopp/video_compress");
+    final android.os.Handler mainHandler = new android.os.Handler(android.os.Looper.getMainLooper());
+    compressChannel.setMethodCallHandler((call, result) -> {
+      if (!"compress".equals(call.method)) {
+        result.notImplemented();
+        return;
+      }
+      String src = call.argument("path");
+      String dst = call.argument("output");
+      if (src == null || dst == null) {
+        result.error("bad_args", "path or output is missing", null);
+        return;
+      }
+      VideoCompressor.compress(src, dst,
+          new VideoCompressor.ChannelCallback(mainHandler, compressChannel, result));
+    });
+
     shareChannel = new MethodChannel(flutterEngine.getDartExecutor().getBinaryMessenger(), SHARE_CHANNEL);
     shareChannel.setMethodCallHandler((call, result) -> {
       if (!"getPendingShare".equals(call.method)) {
