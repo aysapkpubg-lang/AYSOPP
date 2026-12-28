@@ -48,6 +48,7 @@ android {
 
 dependencies {
     implementation("com.google.firebase:firebase-messaging:24.0.3")
+    implementation("com.google.firebase:firebase-auth:23.1.0")
     implementation("com.otaliastudios:transcoder:0.11.2")
     implementation("androidx.core:core:1.13.1")
     implementation("androidx.annotation:annotation:1.9.1")
