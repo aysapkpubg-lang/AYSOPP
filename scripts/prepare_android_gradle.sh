@@ -18,7 +18,7 @@ sed -i '/id("com.android.application")/a\    id("com.google.gms.google-services"
 cat >> android/build.gradle.kts <<'EOF'
 
 subprojects {
-    afterEvaluate {
+    plugins.withId("com.android.library") {
         extensions.findByType(com.android.build.gradle.BaseExtension::class.java)?.compileSdkVersion(36)
     }
 }
