@@ -14,6 +14,18 @@ cp "$SRC/app/build.gradle.kts" android/app/
 sed -i '/id("com.android.application")/a\    id("com.google.gms.google-services") version "4.4.2" apply false' android/settings.gradle.kts
 sed -i '/id("com.android.application")/a\    id("com.google.gms.google-services")' android/app/build.gradle.kts
 
+# فرض compileSdk 36 على كل المكتبات الفرعية (إضافات Flutter مثل image_picker)
+cat >> android/build.gradle.kts <<'EOF'
+
+subprojects {
+    afterEvaluate {
+        extensions.findByName("android")?.let { ext ->
+            (ext as com.android.build.api.dsl.CommonExtension<*, *, *, *, *, *>).compileSdk = 36
+        }
+    }
+}
+EOF
+
 # إعدادات مطابقة لملف android/app/module.toml
 cat >> android/app/build.gradle.kts <<'EOF'
 
