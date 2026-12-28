@@ -19,9 +19,7 @@ cat >> android/build.gradle.kts <<'EOF'
 
 subprojects {
     afterEvaluate {
-        extensions.findByName("android")?.let { ext ->
-            (ext as com.android.build.api.dsl.CommonExtension<*, *, *, *, *, *>).compileSdk = 36
-        }
+        extensions.findByType(com.android.build.gradle.BaseExtension::class.java)?.compileSdkVersion(36)
     }
 }
 EOF
