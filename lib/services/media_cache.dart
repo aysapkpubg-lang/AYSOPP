@@ -4,10 +4,11 @@ import 'dart:io';
 import 'package:http/http.dart' as http;
 import 'package:path_provider/path_provider.dart';
 
+import 'chat_blomp.dart';
 import 'telegram_bots.dart';
 
 /// تخزين دائم للوسائط على الجهاز (صور وفيديو وصوت).
-/// أول عرض للملف يحمّله من Telegram، ثم يُعرض من الجهاز في المرات التالية.
+/// أول عرض للملف يحمّله من Blomp (أو Telegram للملفات القديمة)، ثم يُعرض من الجهاز.
 class MediaCache {
   MediaCache._();
 
@@ -57,15 +58,27 @@ class MediaCache {
 
     if (await file.exists()) return file;
 
-    final pick = TelegramBots.decode(fileId);
-    final path = await _filePath(pick);
-    if (path == null) return null;
-    final res = await http.get(Uri.parse(
-        'https://api.telegram.org/file/bot${pick.token}/$path'));
-    if (res.statusCode != 200) return null;
+    final List<int> bytes;
+    if (ChatBlomp.isChatKey(fileId)) {
+      // ملف جديد على Blomp: رابط موقّع مؤقت
+      final url = await ChatBlomp.presignGet(fileId);
+      final res = await http.get(Uri.parse(url));
+      if (res.statusCode != 200) return null;
+      bytes = res.bodyBytes;
+    } else {
+      // ملف قديم رُفع على Telegram
+      final pick = TelegramBots.decode(fileId);
+      final path = await _filePath(pick);
+      if (path == null) return null;
+      final res = await http.get(Uri.parse(
+          'https://api.telegram.org/file/bot${pick.token}/$path'));
+      if (res.statusCode != 200) return null;
+      bytes = res.bodyBytes;
+    }
+
     // نكتب في ملف مؤقت ثم نعيد تسميته، فلا يبقى ملف ناقص محفوظاً للأبد
     final part = File('${file.path}.part');
-    await part.writeAsBytes(res.bodyBytes, flush: true);
+    await part.writeAsBytes(bytes, flush: true);
     return part.rename(file.path);
   }
 
