@@ -3,12 +3,14 @@ import 'dart:math';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_core/firebase_core.dart';
 import 'package:firebase_database/firebase_database.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 
 /// إعدادات مشروع ميفو (aysopp-fc492) المنفصل عن مشروع الدردشات.
-/// القيم مأخوذة من google-services.json الخاص بمشروع ميفو.
+/// القيم مأخوذة من google-services.json الخاص بمشروع ميفو، وإعداد الويب من تطبيق الويب في Firebase.
 class MivoFirebaseOptions {
-  static const FirebaseOptions options = FirebaseOptions(
+  /// إعداد أندرويد: لم يتغير.
+  static const FirebaseOptions android = FirebaseOptions(
     apiKey: 'AIzaSyBKdrrLCacaKKMaMkY8QAxApZRTjUJTdi8',
     appId: '1:999472017372:android:71a6b68b2b7d27e4226919',
     messagingSenderId: '999472017372',
@@ -16,6 +18,22 @@ class MivoFirebaseOptions {
     databaseURL:
         'https://aysopp-fc492-default-rtdb.europe-west1.firebasedatabase.app',
   );
+
+  /// إعداد الويب.
+  static const FirebaseOptions web = FirebaseOptions(
+    apiKey: 'AIzaSyAs_gTcq78E-XLMa5nb8d-5q_FOsaMbVs0',
+    authDomain: 'aysopp-fc492.firebaseapp.com',
+    appId: '1:999472017372:web:24c10501a00445dc226919',
+    messagingSenderId: '999472017372',
+    projectId: 'aysopp-fc492',
+    storageBucket: 'aysopp-fc492.firebasestorage.app',
+    measurementId: 'G-21JRWDXGCG',
+    databaseURL:
+        'https://aysopp-fc492-default-rtdb.europe-west1.firebasedatabase.app',
+  );
+
+  /// يختار الإعداد حسب المنصة: الويب يستخدم إعداد الويب، والباقي يستخدم أندرويد كما كان.
+  static FirebaseOptions get options => kIsWeb ? web : android;
 }
 
 /// تهيئة تطبيق Firebase ثانٍ باسم 'mivo' يعمل جنباً إلى جنب مع تطبيق الدردشات.
@@ -167,10 +185,15 @@ class MivoAuth {
   static Future<String?> signInWithGoogle() async {
     try {
       final auth = await MivoFirebase.auth;
-      // الدخول عبر كود Android الخاص بميفو، لأن firebase_auth 5.3.1 يوجّه
-      // signInWithProvider إلى مشروع الدردشات بدل التطبيق غير الافتراضي
-      await const MethodChannel('aysopp/mivo_google').invokeMethod('signIn');
-      // ننتظر وصول الحساب إلى طبقة Dart بعد نجاح الدخول في Android
+      if (kIsWeb) {
+        // على الويب: نافذة دخول جوجل من المتصفح
+        await auth.signInWithPopup(GoogleAuthProvider());
+      } else {
+        // الدخول عبر كود Android الخاص بميفو، لأن firebase_auth 5.3.1 يوجّه
+        // signInWithProvider إلى مشروع الدردشات بدل التطبيق غير الافتراضي
+        await const MethodChannel('aysopp/mivo_google').invokeMethod('signIn');
+      }
+      // ننتظر وصول الحساب إلى طبقة Dart بعد نجاح الدخول
       final user = auth.currentUser ??
           (await auth
               .userChanges()
@@ -184,6 +207,13 @@ class MivoAuth {
         await _createGoogleProfile(db, user);
       }
       return null;
+    } on FirebaseAuthException catch (e) {
+      // إغلاق نافذة الويب من المستخدم ليس خطأ
+      if (e.code == 'popup-closed-by-user' ||
+          e.code == 'cancelled-popup-request') {
+        return '';
+      }
+      return _message(e.code);
     } on PlatformException catch (e) {
       // إغلاق نافذة جوجل من المستخدم ليس خطأ، فلا تظهر رسالة
       if (e.code == 'web-context-canceled' ||
