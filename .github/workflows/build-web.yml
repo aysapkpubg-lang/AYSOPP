@@ -19,6 +19,9 @@ jobs:
       - name: Get packages
         run: flutter pub get
 
+      - name: Add web platform
+        run: flutter create . --platforms web
+
       - name: Build web
         run: flutter build web --release
 
