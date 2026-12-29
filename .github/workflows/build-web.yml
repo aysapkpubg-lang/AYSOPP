@@ -1,7 +1,16 @@
-name: Build Web (manual)
+name: Build and Deploy Web (manual)
 
 on:
   workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: true
 
 jobs:
   build-web:
@@ -30,10 +39,20 @@ jobs:
         run: flutter create . --platforms web
 
       - name: Build web
-        run: flutter build web --release
+        run: flutter build web --release --base-href /AYSOPP/
 
-      - name: Upload web build
-        uses: actions/upload-artifact@v4
+      - name: Upload Pages artifact
+        uses: actions/upload-pages-artifact@v3
         with:
-          name: aysopp-web
           path: build/web
+
+  deploy:
+    needs: build-web
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4
