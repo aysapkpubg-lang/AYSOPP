@@ -19,6 +19,13 @@ jobs:
       - name: Get packages
         run: flutter pub get
 
+      - name: Create Blomp config
+        env:
+          BLOMP_CONFIG: ${{ secrets.BLOMP_CONFIG }}
+        run: |
+          mkdir -p lib/config
+          printf '%s' "$BLOMP_CONFIG" > lib/config/blomp_config.dart
+
       - name: Add web platform
         run: flutter create . --platforms web
 
