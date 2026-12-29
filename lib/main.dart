@@ -23,17 +23,24 @@ void main() async {
     await Firebase.initializeApp(
       options: DefaultFirebaseOptions.currentPlatform,
     ).timeout(const Duration(seconds: 15));
-    // حفظ البيانات (الرسائل وغيرها) محلياً في الجهاز حتى لا تُحمَّل من جديد
-    FirebaseDatabase.instance.setPersistenceEnabled(true);
-    // أقصى حجم يسمح به Firebase، حتى لا تُحذف البيانات المحفوظة مبكراً
-    FirebaseDatabase.instance.setPersistenceCacheSizeBytes(100 * 1024 * 1024);
+    // الحفظ المحلي لـ Realtime Database غير مدعوم على الويب، فنفعّله على الأجهزة فقط
+    if (!kIsWeb) {
+      // حفظ البيانات (الرسائل وغيرها) محلياً في الجهاز حتى لا تُحمَّل من جديد
+      FirebaseDatabase.instance.setPersistenceEnabled(true);
+      // أقصى حجم يسمح به Firebase، حتى لا تُحذف البيانات المحفوظة مبكراً
+      FirebaseDatabase.instance.setPersistenceCacheSizeBytes(100 * 1024 * 1024);
+    }
   } catch (e, stack) {
     String? pluginError;
-    try {
-      pluginError = await const MethodChannel('aysopp/crash')
-          .invokeMethod<String>('plugins');
-    } catch (err) {
-      pluginError = 'قناة MainActivity لا تعمل: $err';
+    if (kIsWeb) {
+      pluginError = 'فشل إعداد Firebase على الويب';
+    } else {
+      try {
+        pluginError = await const MethodChannel('aysopp/crash')
+            .invokeMethod<String>('plugins');
+      } catch (err) {
+        pluginError = 'قناة MainActivity لا تعمل: $err';
+      }
     }
     // تشخيص مؤقت: نعرض سبب فشل الإقلاع بدل البقاء على الشاشة الزرقاء
     runApp(MaterialApp(
@@ -61,8 +68,8 @@ void main() async {
 }
 
 void _startServices() {
-  // أداة تشخيص مؤقتة: عرض تقرير آخر إغلاق إن وُجد
-  _showLastCrashIfAny();
+  // أداة تشخيص مؤقتة: عرض تقرير آخر إغلاق إن وُجد (أندرويد فقط)
+  if (!kIsWeb) _showLastCrashIfAny();
   // مراقبة حالة الاتصال لإظهار شريط الانقطاع أعلى التطبيق
   ConnectionStatus.start();
   // استقبال النصوص والروابط المشاركة من تطبيقات أخرى
