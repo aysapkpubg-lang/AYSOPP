@@ -18,7 +18,7 @@ jobs:
         run: |
           test -n "$BLOMP_CONFIG" || { echo "BLOMP_CONFIG secret is missing"; exit 1; }
           mkdir -p lib/config
-          printf '%s\n' "$BLOMP_CONFIG" > lib/config/blomp_config.dart
+          printf '%s\n' "$BLOMP_CONFIG" > lib/config/blomp_chat_config.dart
       - name: Prepare Gradle files
         run: bash scripts/prepare_android_gradle.sh
       - name: Decode Keystore
