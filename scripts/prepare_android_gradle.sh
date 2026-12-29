@@ -50,8 +50,8 @@ android {
         applicationId = "com.aysopp"
         minSdk = 26
         targetSdk = 36
-        versionCode = 30005
-        versionName = "1.0"
+        versionCode = 1
+        versionName = "1.0.0"
     }
     signingConfigs {
         create("aysopp") {
