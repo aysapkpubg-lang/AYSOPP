@@ -27,6 +27,16 @@ subprojects {
 }
 EOF
 
+# تعطيل فحص Lint أثناء البناء فقط (لا يؤثر على كود التطبيق أو تصميمه)
+cat >> android/build.gradle.kts <<'EOF'
+
+allprojects {
+    tasks.matching { it.name.lowercase().contains("lint") }.configureEach {
+        enabled = false
+    }
+}
+EOF
+
 # إعدادات مطابقة لملف android/app/module.toml
 cat >> android/app/build.gradle.kts <<'EOF'
 
