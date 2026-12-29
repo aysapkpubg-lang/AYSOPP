@@ -15,11 +15,14 @@ sed -i '/id("com.android.application")/a\    id("com.google.gms.google-services"
 sed -i '/id("com.android.application")/a\    id("com.google.gms.google-services")' android/app/build.gradle.kts
 
 # فرض compileSdk 36 على كل المكتبات الفرعية (إضافات Flutter مثل image_picker)
+# finalizeDsl تعمل بعد كتلة android الخاصة بالمكتبة فلا تعيد كتابة القيمة
 cat >> android/build.gradle.kts <<'EOF'
 
 subprojects {
     plugins.withId("com.android.library") {
-        extensions.findByType(com.android.build.gradle.BaseExtension::class.java)?.compileSdkVersion(36)
+        extensions.configure(com.android.build.api.variant.LibraryAndroidComponentsExtension::class.java) {
+            finalizeDsl { it.compileSdk = 36 }
+        }
     }
 }
 EOF
