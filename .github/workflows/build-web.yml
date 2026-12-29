@@ -35,6 +35,13 @@ jobs:
           mkdir -p lib/config
           printf '%s' "$BLOMP_CONFIG" > lib/config/blomp_config.dart
 
+      - name: Create Blomp chat config
+        env:
+          BLOMP_CHAT_CONFIG: ${{ secrets.BLOMP_CHAT_CONFIG }}
+        run: |
+          mkdir -p lib/config
+          printf '%s' "$BLOMP_CHAT_CONFIG" > lib/config/blomp_chat_config.dart
+
       - name: Add web platform
         run: flutter create . --platforms web
 
