@@ -12,13 +12,16 @@ jobs:
       - uses: subosito/flutter-action@v2
         with:
           channel: stable
-      - name: Create blomp_config.dart
+      - name: Create Blomp config files
         env:
           BLOMP_CONFIG: ${{ secrets.BLOMP_CONFIG }}
+          BLOMP_CHAT_CONFIG: ${{ secrets.BLOMP_CHAT_CONFIG }}
         run: |
           test -n "$BLOMP_CONFIG" || { echo "BLOMP_CONFIG secret is missing"; exit 1; }
+          test -n "$BLOMP_CHAT_CONFIG" || { echo "BLOMP_CHAT_CONFIG secret is missing"; exit 1; }
           mkdir -p lib/config
           printf '%s\n' "$BLOMP_CONFIG" > lib/config/blomp_config.dart
+          printf '%s\n' "$BLOMP_CHAT_CONFIG" > lib/config/blomp_chat_config.dart
       - name: Prepare Gradle files
         run: bash scripts/prepare_android_gradle.sh
       - name: Decode Keystore
