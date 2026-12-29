@@ -4,75 +4,30 @@ import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_database/firebase_database.dart';
 import '../data/local_store.dart';
 
-// نظام طلبات المراسلة (مفتاحه معرّف المحادثة)
-// msg_requests/معرّف_المحادثة = { chatId, sender, recipient, time, sent, status }
-// status:
-//   pending  : بانتظار الرد (لا تُقرأ الرسائل إلا للمرسل)
-//   accepted : قُبل، فتصبح المراسلة طبيعية
-//   rejected : رُفض، فلا يستطيع المرسل المراسلة
-// sent: عدد الرسائل التي أرسلها المرسل أثناء الانتظار (الحد المسموح 1)
+// نظام طلبات المراسلة: أُلغي. أي شخص يستطيع مراسلة أي شخص مباشرةً.
+// الدوال باقية بتوقيعاتها حتى لا تتأثر الشاشات التي تستدعيها،
+// لكنها لم تعد تفرض أي قيد أو تنشئ طلبات جديدة.
+// طلبات قديمة ما زالت في قاعدة البيانات لن تُعرض إلا إن وُجدت من قبل.
 
 String get _me => FirebaseAuth.instance.currentUser!.uid;
 
-/// الحد الأقصى لعدد الرسائل أثناء انتظار القبول
+/// كان الحد الأقصى لعدد الرسائل أثناء انتظار القبول (لم يعد مستخدماً)
 const int kMaxRequestMessages = 1;
 
-/// هل يحتاج هذا الإرسال إلى طلب مراسلة؟
-/// لا يحتاج إن كان المستلم يتابعني، أو إن كان الطلب قد قُبل
+/// لا يحتاج أي إرسال إلى طلب مراسلة
 Future<bool> needsMessageRequest(String recipientUid, String chatId) async {
-  if (recipientUid == _me) return false;
-  final follows = await FirebaseDatabase.instance
-      .ref('following/$recipientUid/$_me')
-      .get();
-  if (follows.exists) return false;
-  final status = await FirebaseDatabase.instance
-      .ref('msg_requests/$chatId/status')
-      .get();
-  return status.value != 'accepted';
+  return false;
 }
 
-/// يرجع سبب المنع إن كان الإرسال غير مسموح، أو null إن كان مسموحاً
+/// لا يوجد أي سبب للمنع
 Future<String?> requestSendBlockReason(String recipientUid, String chatId) async {
-  final snap = await FirebaseDatabase.instance.ref('msg_requests/$chatId').get();
-  if (!snap.exists) return null;
-  final v = snap.value;
-  if (v is! Map) return null;
-  // القيود تخص المرسل فقط؛ المستلم لا يُقيَّد بطلب هو صاحب المبادرة فيه
-  if (v['sender'] != _me) return null;
-  final status = v['status'];
-  if (status == 'rejected') {
-    return 'لا يمكنك مراسلة هذا المستخدم، فقد رُفض طلبك';
-  }
-  if (status == 'accepted') return null;
-  final sent = (v['sent'] as num?)?.toInt() ?? 0;
-  if (sent >= kMaxRequestMessages) {
-    return 'يمكنك إرسال رسالة واحدة فقط حتى يقبل الطرف الآخر طلبك';
-  }
   return null;
 }
 
-/// تسجيل رسالة مرسلة ضمن طلب المراسلة (ينشئ الطلب إن لم يكن موجوداً)
-Future<void> registerRequestSend(String recipientUid, String chatId) async {
-  final ref = FirebaseDatabase.instance.ref('msg_requests/$chatId');
-  final snap = await ref.get();
-  if (snap.exists) {
-    // الطلب موجود وليس لي: لا أعدّ شيئاً
-    final v = snap.value;
-    if (v is Map && v['sender'] != _me) return;
-    await ref.child('sent').set(ServerValue.increment(1));
-    return;
-  }
-  await ref.set({
-    'chatId': chatId,
-    'sender': _me,
-    'recipient': recipientUid,
-    'time': ServerValue.timestamp,
-    'sent': 1,
-    'status': 'pending',
-  });
-}
+/// لا يُسجَّل أي طلب مراسلة
+Future<void> registerRequestSend(String recipientUid, String chatId) async {}
 
-/// قائمة الطلبات الواردة المعلّقة لي فقط
+/// قائمة الطلبات الواردة المعلّقة لي فقط (طلبات قديمة إن وُجدت)
 Stream<List<Map<String, dynamic>>> watchIncomingRequests() {
   final db = FirebaseDatabase.instance;
   late final StreamController<List<Map<String, dynamic>>> c;
@@ -109,7 +64,7 @@ Stream<List<Map<String, dynamic>>> watchIncomingRequests() {
   return c.stream;
 }
 
-/// قبول الطلب: تصبح المراسلة طبيعية، ويُحدَّث ترتيب المحادثة لتُعاد قراءتها
+/// قبول طلب قديم: تصبح المراسلة طبيعية
 Future<void> acceptMessageRequest(String chatId) {
   return FirebaseDatabase.instance.ref().update({
     'msg_requests/$chatId/status': 'accepted',
@@ -117,7 +72,7 @@ Future<void> acceptMessageRequest(String chatId) {
   });
 }
 
-/// رفض الطلب: يبقى سجل الرفض، وتُحذف المحادثة من قائمتي فقط
+/// رفض طلب قديم: تُحذف المحادثة من قائمتي فقط
 Future<void> rejectMessageRequest(String chatId) {
   return FirebaseDatabase.instance.ref().update({
     'msg_requests/$chatId/status': 'rejected',
