@@ -1,9 +1,13 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/foundation.dart' show kIsWeb;
 
 import 'mivo_profile_service.dart';
+import 'mivo_web_avatar_stub.dart'
+    if (dart.library.html) 'mivo_web_avatar.dart';
 
 /// صورة حساب ميفو من Blomp. الملف خاص، فتُعرض برابط موقّع مؤقت.
 /// إن لم توجد صورة يظهر الحرف الأول من الاسم.
+/// على الويب تُعرض الصورة عبر عنصر المتصفح لتفادي قيود CORS، والأندرويد يبقى كما هو.
 class MivoAvatarView extends StatelessWidget {
   const MivoAvatarView({
     super.key,
@@ -42,6 +46,13 @@ class MivoAvatarView extends StatelessWidget {
           MivoProfileService.avatarUrlFor(avatarKey, avatarUpdatedAt ?? 0),
       builder: (context, snap) {
         final url = snap.data;
+
+        if (kIsWeb && url != null) {
+          return ClipOval(
+            child: webAvatarImage(url, radius * 2),
+          );
+        }
+
         return CircleAvatar(
           radius: radius,
           backgroundColor: Colors.white12,
