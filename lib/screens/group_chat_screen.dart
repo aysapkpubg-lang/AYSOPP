@@ -435,8 +435,8 @@ class _GroupChatScreenState extends State<GroupChatScreen> {
       final v = e.snapshot.value;
       if (mounted) setState(() => _muteUntil = v is num ? v.toInt() : 0);
     }, onError: (_) {});
-    _meVerSub = _db.ref('users/$_myUid/isVerified').onSaved.listen((e) {
-      if (mounted) setState(() => _meVerified = e.snapshot.value == true);
+    _meVerSub = _db.ref('users/$_myUid').onSaved.listen((e) {
+      if (mounted) setState(() => _meVerified = isAnyVerified(e.snapshot.value));
     }, onError: (_) {});
     _meStyleSub = _db.ref('user_bubble_style/$_myUid').onSaved.listen((e) {
       final v = e.snapshot.value;
@@ -1750,7 +1750,7 @@ class _GroupChatScreenState extends State<GroupChatScreen> {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     bubbleFor(
-                      u.verified,
+                      u.verified || u.goldVerified,
                       u.bubbleStyle,
                                             header:
                       // اسم المرسل داخل الفقاعة (يفتح ملفه الشخصي)
@@ -1761,14 +1761,14 @@ class _GroupChatScreenState extends State<GroupChatScreen> {
                           padding: const EdgeInsets.only(bottom: 1),
                           child: NameWithBadge(
                             name: u.shownName,
-                            verified: u.verified, tier: u.tier, badgeHidden: u.badgeHidden,
+                            verified: u.verified, goldVerified: u.goldVerified, tier: u.tier, badgeHidden: u.badgeHidden,
                             badgeSize: 13,
                             nameColor: u.nameTint,
                             style: TextStyle(
                               fontSize: 12,
                               fontWeight: FontWeight.w600,
                               // الأبيض فقط في فقاعة الموثق الداكنة، والأسود في الباقي
-                              color: u.verified && u.bubbleStyle == 'royal'
+                              color: (u.verified || u.goldVerified) && u.bubbleStyle == 'royal'
                                   ? Colors.white
                                   : const Color(0xFF111111),
                             ),

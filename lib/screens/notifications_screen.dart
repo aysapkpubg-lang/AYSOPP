@@ -261,7 +261,7 @@ class _FollowTile extends StatelessWidget {
                   children: [
                     NameWithBadge(
                       name: u.shownName,
-                      verified: u.verified, tier: u.tier, badgeHidden: u.badgeHidden,
+                      verified: u.verified, goldVerified: u.goldVerified,
                       style: const TextStyle(
                           fontSize: 15, fontWeight: FontWeight.w700),
                     ),

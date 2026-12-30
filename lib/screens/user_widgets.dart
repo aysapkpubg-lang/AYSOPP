@@ -15,6 +15,8 @@ class UserInfo {
   final String name;
   final String username;
   final bool verified;
+  // توثيق مدفوع (ذهبي)، يُمنح من لوحة الإدارة ويُعرض بدل الأزرق
+  final bool goldVerified;
   // معرّف لون الاسم المختار (null = لم يختر)، ويُحترم فقط إن منحه المشرف لصاحب الحساب
   final String? nameColor;
   // مظهر الفقاعة المختار (null = لم يختر)
@@ -33,7 +35,7 @@ class UserInfo {
     required this.name,
     required this.username,
     required this.verified,
-    this.nameColor,
+    this.goldVerified = false,
     this.bubbleStyle,
     this.avatarImage,
     this.tier = 0,
@@ -54,6 +56,7 @@ class UserInfo {
       name: '${m['name'] ?? ''}'.trim(),
       username: '${m['username'] ?? ''}'.trim(),
       verified: m['isVerified'] == true,
+      goldVerified: m['goldVerified'] == true,
       tier: rawTier is num ? rawTier.toInt() : 0,
       badgeHidden: m['badgeHidden'] == true,
       banner: banner,
@@ -79,6 +82,7 @@ class UserInfo {
       other.name == name &&
       other.username == username &&
       other.verified == verified &&
+      other.goldVerified == goldVerified &&
       other.nameColor == nameColor &&
       other.bubbleStyle == bubbleStyle &&
       other.tier == tier &&
@@ -92,6 +96,7 @@ class UserInfo {
         name,
         username,
         verified,
+        goldVerified,
         nameColor,
         bubbleStyle,
         avatarImage,

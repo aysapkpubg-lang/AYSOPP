@@ -1,5 +1,11 @@
 import 'package:flutter/material.dart';
 
+/// هل الحساب موثق بأي شكل (أزرق أو ذهبي)، من عقدة users/uid
+bool isAnyVerified(Object? userNode) {
+  if (userNode is! Map) return false;
+  return userNode['isVerified'] == true || userNode['goldVerified'] == true;
+}
+
 /// علامة التوثيق الزرقاء (ختم متموّج وفيه علامة صح)
 class VerifiedBadge extends StatelessWidget {
   final double size;
@@ -12,6 +18,22 @@ class VerifiedBadge extends StatelessWidget {
       Icons.verified,
       size: size,
       color: const Color(0xFF1D9BF0),
+    );
+  }
+}
+
+/// علامة التوثيق الذهبية (توثيق مدفوع، تُمنح من لوحة الإدارة)
+class GoldVerifiedBadge extends StatelessWidget {
+  final double size;
+
+  const GoldVerifiedBadge({super.key, this.size = 16});
+
+  @override
+  Widget build(BuildContext context) {
+    return Icon(
+      Icons.verified,
+      size: size,
+      color: const Color(0xFFF5B301),
     );
   }
 }
@@ -41,10 +63,12 @@ class TierBadge extends StatelessWidget {
 }
 
 /// اسم + علامة التوثيق بجانبه إن كان الحساب موثقاً.
-/// إن كان للحساب باقة ولم يُخفِ شارتها تظهر شارة الباقة، وإلا تظهر علامة التوثيق.
+/// الموثق مدفوعاً (goldVerified) يظهر بالذهبية بدل الزرقاء.
 class NameWithBadge extends StatelessWidget {
   final String name;
   final bool verified;
+  // توثيق مدفوع: يُعرض بالذهبية بدل الزرقاء
+  final bool goldVerified;
   final TextStyle? style;
   final double badgeSize;
   // لون الاسم الممنوح من المشرف، null = اللون الافتراضي للنص
@@ -58,6 +82,7 @@ class NameWithBadge extends StatelessWidget {
     super.key,
     required this.name,
     required this.verified,
+    this.goldVerified = false,
     this.style,
     this.badgeSize = 16,
     this.nameColor,
@@ -80,7 +105,10 @@ class NameWithBadge extends StatelessWidget {
             overflow: TextOverflow.ellipsis,
           ),
         ),
-        if (verified) ...[
+        if (goldVerified) ...[
+          const SizedBox(width: 4),
+          GoldVerifiedBadge(size: badgeSize),
+        ] else if (verified) ...[
           const SizedBox(width: 4),
           VerifiedBadge(size: badgeSize),
         ],

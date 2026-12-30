@@ -332,16 +332,16 @@ class _ChatScreenState extends State<ChatScreen> {
       if (mounted) setState(() => _chatBlocks = v is Map ? v : {});
     }, onError: (_) {});
     _meVerSub = FirebaseDatabase.instance
-        .ref('users/$_myUid/isVerified')
+        .ref('users/$_myUid')
         .onSaved
         .listen((e) {
-      if (mounted) setState(() => _meVerified = e.snapshot.value == true);
+      if (mounted) setState(() => _meVerified = isAnyVerified(e.snapshot.value));
     }, onError: (_) {});
     _otherVerSub = FirebaseDatabase.instance
-        .ref('users/${widget.otherUid}/isVerified')
+        .ref('users/${widget.otherUid}')
         .onSaved
         .listen((e) {
-      if (mounted) setState(() => _otherVerified = e.snapshot.value == true);
+      if (mounted) setState(() => _otherVerified = isAnyVerified(e.snapshot.value));
     }, onError: (_) {});
     // مظهر فقاعة الطرفين
     _meStyleSub = FirebaseDatabase.instance
@@ -623,7 +623,7 @@ class _ChatScreenState extends State<ChatScreen> {
           valueListenable: ContactAliases.map,
           builder: (_, __, ___) => NameWithBadge(
             name: ContactAliases.displayName(widget.otherUid, u.shownName),
-            verified: u.verified,
+            verified: u.verified, goldVerified: u.goldVerified,
             tier: u.tier,
             badgeHidden: u.badgeHidden,
             badgeSize: 13,
@@ -631,7 +631,7 @@ class _ChatScreenState extends State<ChatScreen> {
             style: TextStyle(
               fontSize: 12,
               fontWeight: FontWeight.w600,
-              color: u.verified && u.bubbleStyle == 'royal'
+              color: (u.verified || u.goldVerified) && u.bubbleStyle == 'royal'
                   ? Colors.white
                   : const Color(0xFF111111),
             ),
@@ -1594,7 +1594,7 @@ class _ChatScreenState extends State<ChatScreen> {
                                 name: ContactAliases.displayName(widget.otherUid,
                                     u.name.isEmpty ? shownName : u.name),
                                 nameColor: u.nameTint,
-                                verified: u.verified,
+                                verified: u.verified, goldVerified: u.goldVerified,
                                 style: const TextStyle(fontSize: 16),
                               ),
                             ),

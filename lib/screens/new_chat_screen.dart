@@ -74,7 +74,7 @@ class _NewChatScreenState extends State<NewChatScreen> {
             leading: UserAvatar(user: live),
             title: NameWithBadge(
               name: u.shownName,
-              verified: u.verified, tier: u.tier, badgeHidden: u.badgeHidden,
+              verified: u.verified, goldVerified: u.goldVerified, tier: u.tier, badgeHidden: u.badgeHidden,
               style: const TextStyle(fontSize: 16),
             ),
             subtitle: Align(

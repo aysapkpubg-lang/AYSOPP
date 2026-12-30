@@ -123,7 +123,7 @@ class BubbleSettingsScreen extends StatelessWidget {
   Widget build(BuildContext context) {
     final uid = FirebaseAuth.instance.currentUser!.uid;
     final ref = FirebaseDatabase.instance.ref('user_bubble_style/$uid');
-    final verifiedRef = FirebaseDatabase.instance.ref('users/$uid/isVerified');
+    final verifiedRef = FirebaseDatabase.instance.ref('users/$uid');
     final grantsRef = FirebaseDatabase.instance.ref('user_luxury_bubbles/$uid');
 
     return Directionality(
@@ -160,7 +160,11 @@ class BubbleSettingsScreen extends StatelessWidget {
             return StreamBuilder<DatabaseEvent>(
               stream: verifiedRef.onSaved,
               builder: (context, vSnap) {
-                final isVerified = vSnap.data?.snapshot.value == true;
+                final userNode = vSnap.data?.snapshot.value;
+                // الموثق بالأزرق أو بالذهبي (المدفوع) يعتبر موثقاً
+                final isVerified = userNode is Map &&
+                    (userNode['isVerified'] == true ||
+                        userNode['goldVerified'] == true);
 
                 return StreamBuilder<DatabaseEvent>(
                       stream: grantsRef.onSaved,

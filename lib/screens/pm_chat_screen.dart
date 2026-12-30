@@ -67,7 +67,7 @@ class _PmChatScreenState extends State<PmChatScreen> {
                 Expanded(
                   child: NameWithBadge(
                     name: u.shownName,
-                    verified: u.verified,
+                    verified: u.verified, goldVerified: u.goldVerified,
                     style: const TextStyle(
                         fontSize: 16, fontWeight: FontWeight.w800),
                   ),

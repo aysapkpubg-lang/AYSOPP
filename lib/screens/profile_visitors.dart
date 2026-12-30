@@ -157,7 +157,7 @@ class _ProfileVisitorsScreenState extends State<ProfileVisitorsScreen> {
             leading: UserAvatar(user: u, radius: 24),
             title: NameWithBadge(
               name: u.shownName,
-              verified: u.verified,
+              verified: u.verified, goldVerified: u.goldVerified,
               tier: u.tier,
               badgeHidden: u.badgeHidden,
               style: const TextStyle(fontWeight: FontWeight.w700),

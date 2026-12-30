@@ -184,7 +184,7 @@ class ProfileHeader extends StatelessWidget {
                 Flexible(
                   child: NameWithBadge(
                     name: user.shownName,
-                    verified: user.verified,
+                    verified: user.verified, goldVerified: user.goldVerified,
                     nameColor: user.nameTint,
                     badgeSize: 22,
                     style:

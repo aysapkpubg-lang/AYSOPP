@@ -148,7 +148,7 @@ class _ProfilePreviewState extends State<_ProfilePreview> {
           padding: const EdgeInsets.symmetric(horizontal: 20),
           child: NameWithBadge(
             name: user.shownName,
-            verified: user.verified,
+            verified: user.verified, goldVerified: user.goldVerified,
             nameColor: user.nameTint,
             style: const TextStyle(fontSize: 19, fontWeight: FontWeight.w800),
           ),

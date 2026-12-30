@@ -731,7 +731,7 @@ class _GroupInfoScreenState extends State<GroupInfoScreen> {
               Flexible(
                 child: NameWithBadge(
                   name: u.shownName,
-                  verified: u.verified, tier: u.tier, badgeHidden: u.badgeHidden,
+                  verified: u.verified, goldVerified: u.goldVerified,
                   style: const TextStyle(fontSize: 16),
                 ),
               ),
@@ -810,7 +810,7 @@ class _GroupInfoScreenState extends State<GroupInfoScreen> {
                     leading: UserAvatar(user: u, openProfileOnTap: false),
                     title: NameWithBadge(
                       name: u.shownName,
-                      verified: u.verified, tier: u.tier, badgeHidden: u.badgeHidden,
+                      verified: u.verified, goldVerified: u.goldVerified,
                       style: const TextStyle(fontSize: 16),
                     ),
                     subtitle: UsernameText(username: u.username),

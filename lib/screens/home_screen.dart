@@ -254,7 +254,7 @@ class _HomeViewState extends State<_HomeView> with WidgetsBindingObserver {
                   Flexible(
                     child: NameWithBadge(
                       name: ContactAliases.displayName(uid, u.shownName),
-                      verified: u.verified,
+                      verified: u.verified, goldVerified: u.goldVerified,
                       style: const TextStyle(
                           fontSize: 16, fontWeight: FontWeight.w700),
                     ),

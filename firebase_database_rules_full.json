@@ -38,6 +38,9 @@
         "usernameChangedAt": {
           ".validate": "newData.val() == data.val() || newData.val() == now || (auth.token.email == 'ays.apk.pubg@gmail.com' && auth.token.email_verified == true)"
         },
+        "goldVerified": {
+          ".validate": "newData.val() == data.val() || (auth.token.email == 'ays.apk.pubg@gmail.com' && auth.token.email_verified == true)"
+        },
         "nameColor": {
           ".validate": "newData.val() == 'yellow' && root.child('user_name_colors').child(auth.uid).child('yellow').val() == true"
         },
@@ -795,7 +798,7 @@
       "$uid": {
         ".read": "auth != null",
         ".write": "auth != null && (auth.uid == $uid || (auth.token.email == 'ays.apk.pubg@gmail.com' && auth.token.email_verified == true))",
-        ".validate": "newData.isString() && (newData.val() == 'glass_violet' || newData.val() == 'cat_yellow' || newData.val() == 'ribbed_grey' || (newData.val() == 'royal' && root.child('users').child(auth.uid).child('isVerified').val() == true) || root.child('user_luxury_bubbles').child(auth.uid).child(newData.val()).val() == true)"
+        ".validate": "newData.isString() && (newData.val() == 'glass_violet' || newData.val() == 'cat_yellow' || newData.val() == 'ribbed_grey' || (newData.val() == 'royal' && (root.child('users').child(auth.uid).child('isVerified').val() == true || root.child('users').child(auth.uid).child('goldVerified').val() == true)) || root.child('user_luxury_bubbles').child(auth.uid).child(newData.val()).val() == true)"
       }
     },
     "user_chat_background": {

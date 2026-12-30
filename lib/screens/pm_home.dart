@@ -111,7 +111,7 @@ class PmHomeView extends StatelessWidget {
                         children: [
                           NameWithBadge(
                             name: u.shownName,
-                            verified: u.verified,
+                            verified: u.verified, goldVerified: u.goldVerified,
                             style: const TextStyle(
                                 fontSize: 16,
                                 fontWeight: FontWeight.w800,
@@ -236,7 +236,7 @@ class _PmChatRow extends StatelessWidget {
                   children: [
                     NameWithBadge(
                       name: u.shownName,
-                      verified: u.verified,
+                      verified: u.verified, goldVerified: u.goldVerified,
                       style: const TextStyle(
                           fontSize: 15,
                           fontWeight: FontWeight.w700,

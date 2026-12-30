@@ -195,7 +195,13 @@ class UserProfileScreen extends StatelessWidget {
                 chips: [
                   if (!isMe) _statusChip(),
                   if (!isMe) _StreakChip(myUid: myUid, uid: uid),
-                  if (user.verified)
+                  if (user.goldVerified)
+                    const ProfileChip(
+                      icon: Icons.verified_rounded,
+                      text: 'توثيق ذهبي',
+                      color: Color(0xFFF5B301),
+                    )
+                  else if (user.verified)
                     const ProfileChip(
                       icon: Icons.verified_rounded,
                       text: 'حساب موثّق',
