@@ -16,6 +16,7 @@ class MivoEditProfileScreen extends StatefulWidget {
 
 class _MivoEditProfileScreenState extends State<MivoEditProfileScreen> {
   bool _uploading = false;
+  bool _liftChecked = false;
 
   @override
   Widget build(BuildContext context) {
@@ -51,6 +52,7 @@ class _MivoEditProfileScreenState extends State<MivoEditProfileScreen> {
                 final data = raw is Map
                     ? Map<String, dynamic>.from(raw)
                     : <String, dynamic>{};
+                _liftUnchangedCooldown(db, uid, data);
                 return _buildBody(uid, data);
               },
             );
@@ -60,6 +62,29 @@ class _MivoEditProfileScreenState extends State<MivoEditProfileScreen> {
     );
   }
 
+  /// الحساب الذي لم يغيّر اسمه أو يوزره بعد إنشائه يحمل طابع التغيير نفسه
+  /// الذي وضعه التسجيل (createdAt). هذا الطابع لا يمثل تغييراً فعلياً،
+  /// فنفك التقييد عنه ونحذفه من الملف الخاص مرة واحدة.
+  void _liftUnchangedCooldown(
+      FirebaseDatabase db, String uid, Map<String, dynamic> data) {
+    if (_liftChecked) return;
+    _liftChecked = true;
+    final updates = <String, Object?>{};
+    if (_isUnchanged(data, 'lastNameChangeAt')) {
+      updates['lastNameChangeAt'] = null;
+    }
+    if (_isUnchanged(data, 'lastUsernameChangeAt')) {
+      updates['lastUsernameChangeAt'] = null;
+    }
+    if (updates.isEmpty) return;
+    db.ref('mivo_users/$uid').update(updates).catchError((_) {});
+  }
+
+  static bool _isUnchanged(Map<String, dynamic> data, String field) {
+    final created = data['createdAt'];
+    return created is num && data[field] == created;
+  }
+
   Widget _buildBody(String uid, Map<String, dynamic> data) {
     final name = (data['name'] ?? '').toString();
     final username = (data['username'] ?? '').toString();
@@ -67,10 +92,12 @@ class _MivoEditProfileScreenState extends State<MivoEditProfileScreen> {
     final avatarUpdatedAt = data['avatarUpdatedAt'] is num
         ? (data['avatarUpdatedAt'] as num).toInt()
         : null;
-    final nameWait =
-        MivoProfileService.nameWait(_asInt(data['lastNameChangeAt']));
-    final usernameWait =
-        MivoProfileService.usernameWait(_asInt(data['lastUsernameChangeAt']));
+    final nameWait = _isUnchanged(data, 'lastNameChangeAt')
+        ? null
+        : MivoProfileService.nameWait(_asInt(data['lastNameChangeAt']));
+    final usernameWait = _isUnchanged(data, 'lastUsernameChangeAt')
+        ? null
+        : MivoProfileService.usernameWait(_asInt(data['lastUsernameChangeAt']));
 
     return ListView(
       padding: const EdgeInsets.all(16),
