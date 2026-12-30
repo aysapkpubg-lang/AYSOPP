@@ -106,14 +106,12 @@ class MivoAuth {
       try {
         // حجز اسم المستخدم أولاً حتى لا يتكرر بين الحسابات
         await usernameRef.set(user.uid);
-        // الملف الخاص: الطوابع الزمنية تبدأ فترة التبريد من لحظة الإنشاء
+        // الملف الخاص: لا طوابع للتغيير عند الإنشاء، فيكون أول تغيير مسموحاً مباشرة
         await db.ref('mivo_users/${user.uid}').set({
           'name': name,
           'username': username,
           'email': email,
           'createdAt': ServerValue.timestamp,
-          'lastNameChangeAt': ServerValue.timestamp,
-          'lastUsernameChangeAt': ServerValue.timestamp,
         });
         // نسخة عامة يقرأها الجميع: الاسم واليوز فقط
         await db.ref('mivo_public_users/${user.uid}').set({
@@ -238,13 +236,12 @@ class MivoAuth {
     final usernameRef = db.ref('mivo_usernames/$username');
     await usernameRef.set(user.uid);
     try {
+      // بدون طوابع تغيير عند الإنشاء، فيكون أول تغيير مسموحاً مباشرة
       await db.ref('mivo_users/${user.uid}').set({
         'name': name,
         'username': username,
         'email': user.email ?? '',
         'createdAt': ServerValue.timestamp,
-        'lastNameChangeAt': ServerValue.timestamp,
-        'lastUsernameChangeAt': ServerValue.timestamp,
       });
       await db.ref('mivo_public_users/${user.uid}').set({
         'name': name,
