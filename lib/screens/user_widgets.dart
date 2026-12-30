@@ -36,6 +36,7 @@ class UserInfo {
     required this.username,
     required this.verified,
     this.goldVerified = false,
+    this.nameColor,
     this.bubbleStyle,
     this.avatarImage,
     this.tier = 0,
