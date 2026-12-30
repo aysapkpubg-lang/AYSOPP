@@ -1,7 +1,6 @@
-
 name: aysopp
 description: A Flutter app.
-version: 1.0.0
+version: 1.0.1+30006
 publish_to: none
 
 environment:
