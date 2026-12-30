@@ -2,6 +2,12 @@
 # يولّد ملفات Gradle على GitHub فقط (CodeAssist لا يحتاجها على الهاتف).
 set -euo pipefail
 
+# رقم الإصدار ورمزه يُقرآن من pubspec.yaml (مثال: 1.0.1+30006) حتى لا يُكتب رقم قديم في Gradle
+VERSION_LINE="$(grep '^version:' pubspec.yaml | head -1 | awk '{print $2}')"
+VERSION_NAME="${VERSION_LINE%%+*}"
+VERSION_CODE="${VERSION_LINE##*+}"
+echo "Version name: ${VERSION_NAME}, version code: ${VERSION_CODE}"
+
 # ننشئ مشروعاً مؤقتاً وننسخ منه ملفات Gradle فقط حتى لا تتغير ملفات التطبيق
 TMP="$(mktemp -d)"
 flutter create --platforms=android --org com --project-name aysopp "$TMP/aysopp"
@@ -38,7 +44,7 @@ allprojects {
 EOF
 
 # إعدادات مطابقة لملف android/app/module.toml
-cat >> android/app/build.gradle.kts <<'EOF'
+cat >> android/app/build.gradle.kts <<EOF
 
 val keyProps = rootProject.file("key.properties").readLines()
     .filter { it.contains("=") }
@@ -50,8 +56,8 @@ android {
         applicationId = "com.aysopp"
         minSdk = 26
         targetSdk = 36
-        versionCode = 1
-        versionName = "1.0.0"
+        versionCode = ${VERSION_CODE}
+        versionName = "${VERSION_NAME}"
     }
     signingConfigs {
         create("aysopp") {
