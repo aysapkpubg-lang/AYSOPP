@@ -12,7 +12,6 @@ Future<UserCredential?> signInWithGoogle() async {
   final google = GoogleSignIn(
     scopes: ['email'],
     clientId: kIsWeb ? _webGoogleClientId : null,
-    serverClientId: googleServerClientId,
   );
   // ننسى الحساب السابق حتى تظهر قائمة اختيار الحساب في كل مرة
   try {
