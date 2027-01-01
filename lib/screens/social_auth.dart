@@ -1,6 +1,7 @@
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:google_sign_in/google_sign_in.dart';
+import '../chat_api/server_auth.dart';
 
 // معرّف عميل الويب لتطبيق الدردشات (يُستخدم على الويب فقط؛ الأندرويد يقرأ إعداداته من google-services.json)
 const _webGoogleClientId =
@@ -11,6 +12,7 @@ Future<UserCredential?> signInWithGoogle() async {
   final google = GoogleSignIn(
     scopes: ['email'],
     clientId: kIsWeb ? _webGoogleClientId : null,
+    serverClientId: googleServerClientId,
   );
   // ننسى الحساب السابق حتى تظهر قائمة اختيار الحساب في كل مرة
   try {
@@ -24,6 +26,8 @@ Future<UserCredential?> signInWithGoogle() async {
     accessToken: googleAuth.accessToken,
     idToken: googleAuth.idToken,
   );
+  // جلسة السيرفر الجديد: لا تمنع الدخول عبر Firebase إن فشلت
+  await linkServerSession(googleAuth.idToken);
   return FirebaseAuth.instance.signInWithCredential(credential);
 }
 

@@ -13,6 +13,24 @@ const _serverClientId =
     '821733882714-orq3inpj20alu5dju60vs6m1ao60nms8.apps.googleusercontent.com';
 
 const _tokenKey = 'aysopp_session_token';
+
+/// معرّف عميل الخادم لتمريره لـGoogle Sign-In حتى يصدر التوكن لتطبيقنا
+String get googleServerClientId => _serverClientId;
+
+/// يرسل توكن Google للسيرفر ويحفظ جلسته. لا يرمي خطأ: فشله لا يمنع الدخول عبر Firebase
+Future<void> linkServerSession(String? idToken) async {
+  if (idToken == null) return;
+  try {
+    final res = await http.post(
+      Uri.parse('$chatApiBase/api/auth/google'),
+      headers: {'Authorization': 'Bearer $idToken'},
+    ).timeout(const Duration(seconds: 15));
+    if (res.statusCode == 200) {
+      final body = jsonDecode(res.body) as Map<String, dynamic>;
+      await _storage.write(key: _tokenKey, value: body['token'] as String);
+    }
+  } catch (_) {}
+}
 const _storage = FlutterSecureStorage();
 
 /// يسجّل الدخول بحساب Google، ويرسل التوكن للسيرفر للتحقق منه.
