@@ -27,7 +27,7 @@ DatabaseReference pmUserChatsRef(String uid) =>
     FirebaseDatabase.instance.ref('pm_user_chats/$uid');
 
 /// ترويسات الطلب: توكن Firebase الحالي
-Future<Map<String, String>> _pmHeaders() async {
+Future<Map<String, String>> pmAuthHeaders() async {
   final token = await FirebaseAuth.instance.currentUser?.getIdToken();
   if (token == null) throw Exception('not signed in');
   return {
@@ -40,7 +40,7 @@ Future<Map<String, String>> _pmHeaders() async {
 Future<void> pmSendMessage(String otherUid, String text) async {
   final res = await http.post(
     Uri.parse('$chatApiBase/api/pm/$otherUid/messages'),
-    headers: await _pmHeaders(),
+    headers: await pmAuthHeaders(),
     body: jsonEncode({'text': text}),
   );
   if (res.statusCode != 201) {
@@ -52,7 +52,7 @@ Future<void> pmSendMessage(String otherUid, String text) async {
 Future<List<Map<String, dynamic>>> pmFetchMessages(String otherUid) async {
   final res = await http.get(
     Uri.parse('$chatApiBase/api/pm/$otherUid/messages'),
-    headers: await _pmHeaders(),
+    headers: await pmAuthHeaders(),
   );
   if (res.statusCode != 200) {
     throw Exception('load failed ${res.statusCode}');
@@ -64,7 +64,7 @@ Future<List<Map<String, dynamic>>> pmFetchMessages(String otherUid) async {
 Future<List<Map<String, dynamic>>> pmFetchChats() async {
   final res = await http.get(
     Uri.parse('$chatApiBase/api/pm/chats'),
-    headers: await _pmHeaders(),
+    headers: await pmAuthHeaders(),
   );
   if (res.statusCode != 200) {
     throw Exception('load chats failed ${res.statusCode}');

@@ -1,5 +1,9 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:math' as math;
+import 'package:http/http.dart' as http;
+import '../chat_api/server_auth.dart' show chatApiBase;
+import 'pm_chat.dart' show pmAuthHeaders, pmPoll;
 
 import 'package:firebase_auth/firebase_auth.dart' hide UserInfo;
 import 'package:firebase_database/firebase_database.dart';
@@ -75,7 +79,7 @@ class _ChatScreenState extends State<ChatScreen> {
   // مدة بقاء الرسالة قبل حذفها تلقائياً
   static const Duration _messageLifetime = Duration(hours: 71);
 
-  StreamSubscription<DatabaseEvent>? _msgSub;
+  StreamSubscription<List<Map<String, dynamic>>>? _msgSub;
   int _msgLimit = 100;
   bool _loadingOlder = false;
   bool _noMoreOlder = false;
@@ -116,7 +120,7 @@ class _ChatScreenState extends State<ChatScreen> {
       final id = m['id'] as String;
       if (!_purgedIds.add(id)) continue;
       // قد تمنع قواعد الأمان حذف رسالة الطرف الآخر، لذلك نتجاهل الخطأ
-      _messagesRef.child(id).remove().catchError((_) {});
+      _serverDelete(id).catchError((_) {});
     }
   }
 
@@ -449,19 +453,18 @@ class _ChatScreenState extends State<ChatScreen> {
   }
 
   void _subscribeMessages() {
-    _msgSub = _messagesRef
-        .orderByChild('time')
-        .limitToLast(_msgLimit)
-        .onSaved
-        .listen((event) {
+    _msgSub = pmPoll(_fetchServerMessages).listen((rows) {
       _loadingOlder = false;
-      final raw = event.snapshot.value as Map<dynamic, dynamic>? ?? {};
-      final list = raw.entries.map((e) {
-        return <String, dynamic>{
-          'id': e.key as String,
-          ...Map<String, dynamic>.from(e.value as Map),
-        };
-      }).toList()
+      final list = rows.map((m) => <String, dynamic>{
+            'id': m['id'],
+            'sender': m['sender'],
+            'text': m['text'],
+            'time': m['time'] is num ? (m['time'] as num).toInt() : 0,
+            if (m['reply_to'] != null) 'replyTo': m['reply_to'],
+            if (m['sticker'] == true) 'sticker': true,
+            if (m['seen'] == true) 'seen': true,
+            if (m['delivered'] == true) 'delivered': true,
+          }).toList()
         ..sort((a, b) =>
             ((a['time'] ?? 0) as int).compareTo((b['time'] ?? 0) as int));
 
@@ -576,16 +579,45 @@ class _ChatScreenState extends State<ChatScreen> {
   String? _firstUnreadId;
   bool _unreadCaptured = false;
 
+  // يحذف رسالة من الخادم (المرسل فقط)
+  Future<void> _serverDelete(String id) async {
+    final r = await http.delete(
+      Uri.parse('$chatApiBase/api/chat/msg/$id'),
+      headers: await pmAuthHeaders(),
+    );
+    if (r.statusCode != 200) throw Exception('delete failed ${r.statusCode}');
+  }
+
+  // يجلب آخر الرسائل من الخادم (جلب دوري من pmPoll)
+  Future<List<Map<String, dynamic>>> _fetchServerMessages() async {
+    final res = await http.get(
+      Uri.parse('$chatApiBase/api/chat/${widget.otherUid}/messages?limit=$_msgLimit'),
+      headers: await pmAuthHeaders(),
+    );
+    if (res.statusCode != 200) {
+      throw Exception('load failed ${res.statusCode}');
+    }
+    return (jsonDecode(res.body) as List).cast<Map<String, dynamic>>();
+  }
+
+  // يرسل حالة الاستلام والقراءة إلى الخادم، ويتجاهل الخطأ لأنها تُعاد لاحقاً
+  Future<void> _patchReceipt(String id) async {
+    try {
+      await http.patch(
+        Uri.parse('$chatApiBase/api/chat/msg/$id'),
+        headers: await pmAuthHeaders(),
+        body: jsonEncode({'delivered': true, 'seen': true}),
+      );
+    } catch (_) {}
+  }
+
   // تعليم رسائل الطرف الآخر كمستلمة ومقروءة
   void _markSeen(List<Map<String, dynamic>> list) {
     for (final m in list) {
       // المحفوظة فقط على الجهاز لا نكتب عليها في الخادم
       if (_isExpired(m)) continue;
-      if (m['sender'] != _myUid && m['delivered'] != true) {
-        _messagesRef.child(m['id'] as String).child('delivered').set(true);
-      }
-      if (m['sender'] != _myUid && m['seen'] != true) {
-        _messagesRef.child(m['id'] as String).child('seen').set(true);
+      if (m['sender'] != _myUid && (m['delivered'] != true || m['seen'] != true)) {
+        _patchReceipt(m['id'] as String);
       }
     }
   }
@@ -800,12 +832,21 @@ class _ChatScreenState extends State<ChatScreen> {
         await registerRequestSend(widget.otherUid, _chatId);
         item['counted'] = true;
       }
-      await _messagesRef.child(id).set({
-        'sender': _myUid,
-        'text': text,
-        if (item['replyTo'] != null) 'replyTo': item['replyTo'],
-        'time': ServerValue.timestamp,
-      }).timeout(const Duration(seconds: 15));
+      final sendRes = await http
+          .post(
+            Uri.parse('$chatApiBase/api/chat/${widget.otherUid}/messages'),
+            headers: await pmAuthHeaders(),
+            body: jsonEncode({
+              'id': id,
+              'text': text,
+              if (item['replyTo'] != null) 'replyTo': item['replyTo'],
+              if (isSticker) 'sticker': true,
+            }),
+          )
+          .timeout(const Duration(seconds: 15));
+      if (sendRes.statusCode != 201 && sendRes.statusCode != 200) {
+        throw Exception('send failed ${sendRes.statusCode}');
+      }
     } catch (_) {
       // فشل الإرسال أو انتهت المهلة (انقطاع الاتصال): تبقى الرسالة بحالة فشل لإعادة المحاولة
       item['pendingState'] = 'failed';
@@ -1204,16 +1245,14 @@ class _ChatScreenState extends State<ChatScreen> {
 
     if (newText == null || newText.isEmpty || newText == m['text']) return;
     try {
-      await _messagesRef.child(m['id'] as String).update({
-        'text': newText,
-        'v': null,
-        'c': null,
-        'n': null,
-        'm': null,
-        'sk': null,
-        'rk': null,
-        'edited': true,
-      });
+      final editRes = await http.patch(
+        Uri.parse('$chatApiBase/api/chat/msg/${m['id']}/text'),
+        headers: await pmAuthHeaders(),
+        body: jsonEncode({'text': newText}),
+      );
+      if (editRes.statusCode != 200) {
+        throw Exception('edit failed ${editRes.statusCode}');
+      }
     } catch (e) {
       _showMessage('تعذر تعديل الرسالة: $e');
     }
@@ -1243,7 +1282,7 @@ class _ChatScreenState extends State<ChatScreen> {
       return;
     }
     try {
-      await _messagesRef.child(m['id'] as String).remove();
+      await _serverDelete(m['id'] as String);
       // إزالة تثبيت الرسالة المحذوفة معها
       await _pinsRef.child(m['id'] as String).remove().catchError((_) {});
     } catch (e) {
@@ -1409,7 +1448,7 @@ class _ChatScreenState extends State<ChatScreen> {
     await Future.wait(mine.map((m) async {
       final id = m['id'] as String;
       if (_isExpired(m)) return _deleteLocal(id);
-      await _messagesRef.child(id).remove().catchError((_) {});
+      await _serverDelete(id).catchError((_) {});
       await _pinsRef.child(id).remove().catchError((_) {});
     }));
     _clearSel();
