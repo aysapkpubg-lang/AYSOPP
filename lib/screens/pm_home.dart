@@ -147,8 +147,8 @@ class _PmChatList extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final hint = Theme.of(context).hintColor;
-    return StreamBuilder<DatabaseEvent>(
-      stream: pmUserChatsRef(myUid).onSaved,
+    return StreamBuilder<List<Map<String, dynamic>>>(
+      stream: pmPoll(pmFetchChats),
       builder: (context, snap) {
         if (snap.hasError) {
           return Center(
@@ -165,17 +165,8 @@ class _PmChatList extends StatelessWidget {
         if (!snap.hasData) {
           return const Center(child: CircularProgressIndicator());
         }
-        final v = snap.data!.snapshot.value;
-        final rows = <MapEntry<String, Map>>[];
-        if (v is Map) {
-          v.forEach((chatId, val) {
-            if (val is Map && val['with'] is String) {
-              rows.add(MapEntry('$chatId', val));
-            }
-          });
-        }
-        int timeOf(Map m) => m['updatedAt'] is int ? m['updatedAt'] as int : 0;
-        rows.sort((a, b) => timeOf(b.value).compareTo(timeOf(a.value)));
+        final rows = snap.data!.where((m) => m['with_uid'] is String).toList();
+        rows.sort((a, b) => '${b['updated_at']}'.compareTo('${a['updated_at']}'));
 
         if (rows.isEmpty) {
           return Center(
@@ -195,7 +186,7 @@ class _PmChatList extends StatelessWidget {
           itemCount: rows.length,
           separatorBuilder: (_, __) => const SizedBox(height: 8),
           itemBuilder: (context, i) =>
-              _PmChatRow(otherUid: '${rows[i].value['with']}'),
+              _PmChatRow(otherUid: '${rows[i]['with_uid']}'),
         );
       },
     );

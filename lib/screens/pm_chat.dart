@@ -1,5 +1,9 @@
+import 'dart:async';
+import 'dart:convert';
 import 'package:firebase_auth/firebase_auth.dart';
+import 'package:http/http.dart' as http;
 import '../chat_api/current_user.dart';
+import '../chat_api/server_auth.dart' show chatApiBase;
 import 'package:firebase_database/firebase_database.dart';
 import 'package:flutter/material.dart';
 
@@ -22,17 +26,65 @@ String pmChatId(String a, String b) =>
 DatabaseReference pmUserChatsRef(String uid) =>
     FirebaseDatabase.instance.ref('pm_user_chats/$uid');
 
-/// يكتب الرسالة ويحدّث قائمة المحادثة عند الطرفين دفعة واحدة
+/// ترويسات الطلب: توكن Firebase الحالي
+Future<Map<String, String>> _pmHeaders() async {
+  final token = await FirebaseAuth.instance.currentUser?.getIdToken();
+  if (token == null) throw Exception('not signed in');
+  return {
+    'Authorization': 'Bearer $token',
+    'Content-Type': 'application/json',
+  };
+}
+
+/// يرسل الرسالة عبر الخادم (يكتبها في PostgreSQL)
 Future<void> pmSendMessage(String otherUid, String text) async {
-  final me = pmMyUid();
-  final id = pmChatId(me, otherUid);
-  final key = FirebaseDatabase.instance.ref('pm_messages/$id').push().key!;
-  final now = ServerValue.timestamp;
-  await FirebaseDatabase.instance.ref().update({
-    'pm_messages/$id/$key': {'from': me, 'text': text, 'time': now},
-    'pm_user_chats/$me/$id': {'with': otherUid, 'updatedAt': now},
-    'pm_user_chats/$otherUid/$id': {'with': me, 'updatedAt': now},
-  });
+  final res = await http.post(
+    Uri.parse('$chatApiBase/api/pm/$otherUid/messages'),
+    headers: await _pmHeaders(),
+    body: jsonEncode({'text': text}),
+  );
+  if (res.statusCode != 201) {
+    throw Exception('send failed ${res.statusCode}');
+  }
+}
+
+/// يجلب آخر رسائل المحادثة من الخادم
+Future<List<Map<String, dynamic>>> pmFetchMessages(String otherUid) async {
+  final res = await http.get(
+    Uri.parse('$chatApiBase/api/pm/$otherUid/messages'),
+    headers: await _pmHeaders(),
+  );
+  if (res.statusCode != 200) {
+    throw Exception('load failed ${res.statusCode}');
+  }
+  return (jsonDecode(res.body) as List).cast<Map<String, dynamic>>();
+}
+
+/// يجلب قائمة محادثات المستخدم من الخادم
+Future<List<Map<String, dynamic>>> pmFetchChats() async {
+  final res = await http.get(
+    Uri.parse('$chatApiBase/api/pm/chats'),
+    headers: await _pmHeaders(),
+  );
+  if (res.statusCode != 200) {
+    throw Exception('load chats failed ${res.statusCode}');
+  }
+  return (jsonDecode(res.body) as List).cast<Map<String, dynamic>>();
+}
+
+/// جلب دوري: يعيد الجلب كل ثلاث ثوانٍ، ويُظهر الخطأ فقط إذا فشل الجلب الأول
+Stream<T> pmPoll<T>(Future<T> Function() fetch,
+    {Duration every = const Duration(seconds: 3)}) async* {
+  var first = true;
+  while (true) {
+    try {
+      yield await fetch();
+      first = false;
+    } catch (_) {
+      if (first) rethrow;
+    }
+    await Future.delayed(every);
+  }
 }
 
 /// مسار مستطيل بزوايا مقطوعة

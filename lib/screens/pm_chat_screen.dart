@@ -1,4 +1,4 @@
-import 'package:firebase_database/firebase_database.dart';
+import 'dart:async';
 import 'package:flutter/material.dart';
 import 'pm_chat.dart';
 import 'user_widgets.dart';
@@ -23,6 +23,13 @@ class PmChatScreen extends StatefulWidget {
 
 class _PmChatScreenState extends State<PmChatScreen> {
   final TextEditingController _input = TextEditingController();
+  late final Stream<List<Map<String, dynamic>>> _msgs;
+
+  @override
+  void initState() {
+    super.initState();
+    _msgs = pmPoll(() => pmFetchMessages(widget.otherUid));
+  }
 
   @override
   void dispose() {
@@ -48,7 +55,6 @@ class _PmChatScreenState extends State<PmChatScreen> {
   @override
   Widget build(BuildContext context) {
     final me = pmMyUid();
-    final id = pmChatId(me, widget.otherUid);
 
     return Directionality(
       textDirection: TextDirection.rtl,
@@ -79,12 +85,8 @@ class _PmChatScreenState extends State<PmChatScreen> {
         body: Column(
           children: [
             Expanded(
-              child: StreamBuilder<DatabaseEvent>(
-                stream: FirebaseDatabase.instance
-                    .ref('pm_messages/$id')
-                    .orderByChild('time')
-                    .limitToLast(200)
-                    .onValue,
+              child: StreamBuilder<List<Map<String, dynamic>>>(
+                stream: _msgs,
                 builder: (context, snap) {
                   if (snap.hasError) {
                     return const Center(
@@ -95,16 +97,7 @@ class _PmChatScreenState extends State<PmChatScreen> {
                   if (!snap.hasData) {
                     return const Center(child: CircularProgressIndicator());
                   }
-                  final v = snap.data!.snapshot.value;
-                  final msgs = <Map<dynamic, dynamic>>[];
-                  if (v is Map) {
-                    v.forEach((_, val) {
-                      if (val is Map) msgs.add(val);
-                    });
-                  }
-                  int timeOf(Map m) => m['time'] is int ? m['time'] as int : 0;
-                  msgs.sort((a, b) => timeOf(a).compareTo(timeOf(b)));
-                  final shown = msgs.reversed.toList();
+                  final shown = snap.data!.reversed.toList();
 
                   if (shown.isEmpty) {
                     return const Center(
@@ -119,7 +112,7 @@ class _PmChatScreenState extends State<PmChatScreen> {
                     itemBuilder: (context, i) {
                       final m = shown[i];
                       return _PmBubble(
-                        mine: '${m['from']}' == me,
+                        mine: '${m['from_uid']}' == me,
                         text: '${m['text'] ?? ''}',
                       );
                     },
