@@ -1,4 +1,5 @@
 import 'package:firebase_auth/firebase_auth.dart';
+import '../chat_api/current_user.dart';
 import 'package:firebase_database/firebase_database.dart';
 import '../data/local_store.dart';
 import 'package:flutter/material.dart';
@@ -10,7 +11,7 @@ class NameColorScreen extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final uid = FirebaseAuth.instance.currentUser!.uid;
+    final uid = currentUserId()!;
     final colorRef = FirebaseDatabase.instance.ref('users/$uid/nameColor');
     final grantsRef = FirebaseDatabase.instance.ref('user_name_colors/$uid');
 

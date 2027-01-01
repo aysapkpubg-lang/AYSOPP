@@ -1,4 +1,5 @@
 import 'package:firebase_auth/firebase_auth.dart';
+import '../chat_api/current_user.dart';
 import 'package:flutter/material.dart';
 
 import 'chat_text_scale.dart';
@@ -12,7 +13,7 @@ class ChatTextSizeScreen extends StatefulWidget {
 }
 
 class _ChatTextSizeScreenState extends State<ChatTextSizeScreen> {
-  final String _uid = FirebaseAuth.instance.currentUser!.uid;
+  final String _uid = currentUserId()!;
   late String _selectedId;
   bool _saving = false;
 

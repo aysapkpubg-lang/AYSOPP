@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:firebase_auth/firebase_auth.dart';
+import '../chat_api/current_user.dart';
 import 'package:firebase_database/firebase_database.dart';
 import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
@@ -35,7 +36,7 @@ ImageProvider? avatarProvider(String? b64) {
 /// يعيد النص Base64 المحفوظ، أو null إذا ألغى المستخدم الاختيار
 /// يرمي Exception بنص عربي مفهوم إذا كانت الصورة كبيرة جداً
 Future<String?> pickAndSaveAvatar() {
-  final uid = FirebaseAuth.instance.currentUser!.uid;
+  final uid = currentUserId()!;
   return _pickAndSave('avatars/$uid');
 }
 

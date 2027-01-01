@@ -1,6 +1,7 @@
 import 'dart:math' as math;
 
 import 'package:firebase_auth/firebase_auth.dart';
+import '../chat_api/current_user.dart';
 import 'package:firebase_database/firebase_database.dart';
 import '../data/local_store.dart';
 import 'package:flutter/material.dart';
@@ -174,7 +175,7 @@ class AccountBannersScreen extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final uid = FirebaseAuth.instance.currentUser!.uid;
+    final uid = currentUserId()!;
     final bannerRef = FirebaseDatabase.instance.ref('user_banner/$uid');
     final grantsRef = FirebaseDatabase.instance.ref('user_banner_grants/$uid');
 

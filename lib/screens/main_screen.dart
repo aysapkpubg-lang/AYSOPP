@@ -1,5 +1,5 @@
-import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
+import '../chat_api/current_user.dart';
 import 'home_screen.dart';
 import 'profile_screen.dart';
 import 'channels_screen.dart';
@@ -20,7 +20,7 @@ class _MainScreenState extends State<MainScreen> {
   void initState() {
     super.initState();
     // بدء متابعة الرسائل غير المقروءة لحساب المستخدم
-    final uid = FirebaseAuth.instance.currentUser?.uid;
+    final uid = currentUserId();
     if (uid != null) {
       Unread.start(uid);
       Notices.start(uid);

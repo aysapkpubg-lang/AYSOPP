@@ -1,4 +1,5 @@
 import 'package:firebase_auth/firebase_auth.dart';
+import '../chat_api/current_user.dart';
 import 'package:firebase_database/firebase_database.dart';
 import '../data/local_store.dart';
 import 'package:flutter/material.dart';
@@ -11,7 +12,7 @@ import 'verified_badge.dart';
 /// مدة بقاء الزيارة في السجل
 const Duration kVisitLifetime = Duration(days: 30);
 
-String get _me => FirebaseAuth.instance.currentUser!.uid;
+String get _me => currentUserId()!;
 
 /// سجل الزيارات مفعّل افتراضياً، ويُكتب false عند إيقافه.
 /// الإيقاف متبادل: لا أظهر في سجلات الآخرين ولا أرى من زارني.

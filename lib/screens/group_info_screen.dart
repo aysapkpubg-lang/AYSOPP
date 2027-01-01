@@ -1,4 +1,5 @@
 import 'package:firebase_auth/firebase_auth.dart';
+import '../chat_api/current_user.dart';
 import 'package:firebase_database/firebase_database.dart';
 import '../data/local_store.dart';
 import 'package:flutter/material.dart';
@@ -27,7 +28,7 @@ class GroupInfoScreen extends StatefulWidget {
 }
 
 class _GroupInfoScreenState extends State<GroupInfoScreen> {
-  final String _myUid = FirebaseAuth.instance.currentUser!.uid;
+  final String _myUid = currentUserId()!;
   final _db = FirebaseDatabase.instance;
 
   late final Stream<DatabaseEvent> _groupStream =

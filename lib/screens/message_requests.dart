@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:firebase_auth/firebase_auth.dart';
+import '../chat_api/current_user.dart';
 import 'package:firebase_database/firebase_database.dart';
 import '../data/local_store.dart';
 
@@ -9,7 +10,7 @@ import '../data/local_store.dart';
 // لكنها لم تعد تفرض أي قيد أو تنشئ طلبات جديدة.
 // طلبات قديمة ما زالت في قاعدة البيانات لن تُعرض إلا إن وُجدت من قبل.
 
-String get _me => FirebaseAuth.instance.currentUser!.uid;
+String get _me => currentUserId()!;
 
 /// كان الحد الأقصى لعدد الرسائل أثناء انتظار القبول (لم يعد مستخدماً)
 const int kMaxRequestMessages = 1;

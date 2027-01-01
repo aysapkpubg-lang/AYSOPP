@@ -1,0 +1,61 @@
+import 'dart:convert';
+
+import 'package:flutter/foundation.dart' show kIsWeb;
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
+import 'package:google_sign_in/google_sign_in.dart';
+import 'package:http/http.dart' as http;
+
+/// عنوان سيرفر الدردشات
+const chatApiBase = 'https://aysopp.mrfqy.com';
+
+/// معرّف عميل Google (Web) لسيرفر AYSOPP. عام وليس سراً
+const _serverClientId =
+    '821733882714-orq3inpj20alu5dju60vs6m1ao60nms8.apps.googleusercontent.com';
+
+const _tokenKey = 'aysopp_id_token';
+const _storage = FlutterSecureStorage();
+
+/// يسجّل الدخول بحساب Google، ويرسل التوكن للسيرفر للتحقق منه.
+/// يعيد بيانات المستخدم من السيرفر، أو null إذا ألغى المستخدم الاختيار.
+Future<Map<String, dynamic>?> signInWithGoogleToServer() async {
+  final google = GoogleSignIn(
+    scopes: ['email'],
+    // على الويب نحتاج معرّف العميل نفسه. على الأندرويد يكفي serverClientId
+    clientId: kIsWeb ? _serverClientId : null,
+    serverClientId: _serverClientId,
+  );
+  try {
+    await google.signOut();
+  } catch (_) {}
+
+  final account = await google.signIn();
+  if (account == null) return null;
+
+  final auth = await account.authentication;
+  final idToken = auth.idToken;
+  if (idToken == null) {
+    throw Exception('لم يصل توكن من Google');
+  }
+
+  final res = await http.get(
+    Uri.parse('$chatApiBase/api/me'),
+    headers: {'Authorization': 'Bearer $idToken'},
+  );
+  if (res.statusCode != 200) {
+    throw Exception('رفض السيرفر الدخول (${res.statusCode})');
+  }
+
+  await _storage.write(key: _tokenKey, value: idToken);
+  return jsonDecode(res.body) as Map<String, dynamic>;
+}
+
+/// التوكن المحفوظ للاستخدام في طلبات السيرفر (أو null إذا لم يسجّل الدخول)
+Future<String?> savedIdToken() => _storage.read(key: _tokenKey);
+
+/// يمسح التوكن المحفوظ ويخرج من Google
+Future<void> signOutFromServer() async {
+  await _storage.delete(key: _tokenKey);
+  try {
+    await GoogleSignIn().signOut();
+  } catch (_) {}
+}

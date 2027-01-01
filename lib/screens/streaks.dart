@@ -1,7 +1,7 @@
 import 'dart:async';
 
-import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_database/firebase_database.dart';
+import '../chat_api/current_user.dart';
 import '../data/local_store.dart';
 import 'package:flutter/material.dart';
 
@@ -54,7 +54,7 @@ class StreakClock {
   /// إن تعذر الاتصال يرجع إلى التقدير المحلي.
   static Future<int> serverNow() async {
     ensure();
-    final uid = FirebaseAuth.instance.currentUser?.uid;
+    final uid = currentUserId();
     if (uid != null) {
       try {
         final ref = FirebaseDatabase.instance.ref('server_time/$uid');

@@ -266,7 +266,7 @@ Future<String?> pickMediaMessage(BuildContext context) async {
       Widget item(String id, IconData icon, String label) => Expanded(
             child: InkWell(
               borderRadius: BorderRadius.circular(18),
-              onTap: () => Navigator.pop(ctx, id),
+              onTap: null, // معطّل: الرفع قريباً
               child: Padding(
                 padding: const EdgeInsets.symmetric(vertical: 12),
                 child: Column(
@@ -275,12 +275,18 @@ Future<String?> pickMediaMessage(BuildContext context) async {
                     CircleAvatar(
                       radius: 26,
                       backgroundColor: const Color(0xFF132544),
-                      child: Icon(icon, color: _accent),
+                      child: Icon(icon, color: Colors.white24),
                     ),
                     const SizedBox(height: 8),
                     Text(label,
                         style: const TextStyle(
-                            color: Colors.white, fontSize: 12)),
+                            color: Colors.white38, fontSize: 12)),
+                    const SizedBox(height: 2),
+                    const Text('قريبا',
+                        style: TextStyle(
+                            color: Colors.amber,
+                            fontSize: 11,
+                            fontWeight: FontWeight.bold)),
                   ],
                 ),
               ),

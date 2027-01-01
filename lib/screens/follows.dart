@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:firebase_auth/firebase_auth.dart';
+import '../chat_api/current_user.dart';
 import 'package:firebase_database/firebase_database.dart';
 import '../data/local_store.dart';
 
@@ -8,7 +9,7 @@ import '../data/local_store.dart';
 // followers/الشخص/المتابِع = true   (من يتابع هذا الشخص)
 // following/الشخص/المتابَع = true   (من يتابعهم هذا الشخص)
 
-String get _me => FirebaseAuth.instance.currentUser!.uid;
+String get _me => currentUserId()!;
 
 /// متابعة مستخدم (ويصله إشعار «بدأ بمتابعتك» في صندوق الإشعارات)
 Future<void> followUser(String uid) {

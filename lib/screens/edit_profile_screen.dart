@@ -1,4 +1,5 @@
 import 'package:firebase_auth/firebase_auth.dart';
+import '../chat_api/current_user.dart';
 import 'package:firebase_database/firebase_database.dart';
 import 'package:flutter/material.dart';
 import 'avatar_service.dart';
@@ -26,7 +27,7 @@ class EditProfileScreen extends StatefulWidget {
 }
 
 class _EditProfileScreenState extends State<EditProfileScreen> {
-  final String _uid = FirebaseAuth.instance.currentUser!.uid;
+  final String _uid = currentUserId()!;
   final _name = TextEditingController();
   final _username = TextEditingController();
 

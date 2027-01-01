@@ -1,4 +1,5 @@
 import 'package:firebase_auth/firebase_auth.dart';
+import '../chat_api/current_user.dart';
 import 'package:firebase_database/firebase_database.dart';
 import 'package:flutter/material.dart';
 
@@ -13,7 +14,7 @@ const Color kPmPanel = Color(0xFF1B1F14);
 const Color kPmSteel = Color(0xFF262B30);
 const Color kPmBg = Color(0xFF15181C);
 
-String pmMyUid() => FirebaseAuth.instance.currentUser!.uid;
+String pmMyUid() => currentUserId()!;
 
 String pmChatId(String a, String b) =>
     a.compareTo(b) < 0 ? '${a}_$b' : '${b}_$a';

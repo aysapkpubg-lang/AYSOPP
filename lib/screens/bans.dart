@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_database/firebase_database.dart';
 import 'package:flutter/material.dart';
+import '../chat_api/current_user.dart';
 
 /// أنواع الحظر التي تضعها لوحة التحكم. تُخزَّن في bans/{uid}/{النوع} = true
 const String kBanDm = 'dm'; // حظر المراسلة الخاصة
@@ -61,7 +62,7 @@ class _BanGuardState extends State<BanGuard> {
   @override
   void initState() {
     super.initState();
-    final uid = FirebaseAuth.instance.currentUser?.uid;
+    final uid = currentUserId();
     if (uid == null) return;
     _sub = watchBans(uid).listen((b) {
       if (b.effective.app) _kick();

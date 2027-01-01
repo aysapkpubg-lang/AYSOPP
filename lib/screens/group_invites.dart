@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:firebase_auth/firebase_auth.dart';
+import '../chat_api/current_user.dart';
 import 'package:firebase_database/firebase_database.dart';
 import '../data/local_store.dart';
 import 'package:flutter/material.dart';
@@ -23,7 +24,7 @@ String addPrivacyLabel(String? v) {
   }
 }
 
-String _myUid() => FirebaseAuth.instance.currentUser!.uid;
+String _myUid() => currentUserId()!;
 
 /// هل يسمح إعداد المستخدم بإضافته؟ (القواعد تتحقق من ذلك أيضاً على الخادم)
 Future<String?> _privacyBlock(String me, String target) async {
