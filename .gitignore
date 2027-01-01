@@ -13,3 +13,6 @@ local.properties
 # إعدادات Blomp تحتوي على مفتاح سري
 lib/config/blomp_config.dart
 lib/config/blomp_chat_config.dart
+
+# backups from edit tool
+*.bak-*
