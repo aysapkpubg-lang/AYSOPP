@@ -12,7 +12,7 @@ const chatApiBase = 'https://aysopp.mrfqy.com';
 const _serverClientId =
     '821733882714-orq3inpj20alu5dju60vs6m1ao60nms8.apps.googleusercontent.com';
 
-const _tokenKey = 'aysopp_id_token';
+const _tokenKey = 'aysopp_session_token';
 const _storage = FlutterSecureStorage();
 
 /// يسجّل الدخول بحساب Google، ويرسل التوكن للسيرفر للتحقق منه.
@@ -37,23 +37,38 @@ Future<Map<String, dynamic>?> signInWithGoogleToServer() async {
     throw Exception('لم يصل توكن من Google');
   }
 
-  final res = await http.get(
-    Uri.parse('$chatApiBase/api/me'),
+  // نرسل توكن Google مرة واحدة فقط، ونحفظ توكن الجلسة الذي يصدره السيرفر
+  final res = await http.post(
+    Uri.parse('$chatApiBase/api/auth/google'),
     headers: {'Authorization': 'Bearer $idToken'},
   );
   if (res.statusCode != 200) {
     throw Exception('رفض السيرفر الدخول (${res.statusCode})');
   }
 
-  await _storage.write(key: _tokenKey, value: idToken);
-  return jsonDecode(res.body) as Map<String, dynamic>;
+  final body = jsonDecode(res.body) as Map<String, dynamic>;
+  await _storage.write(key: _tokenKey, value: body['token'] as String);
+  return body['user'] as Map<String, dynamic>;
 }
 
 /// التوكن المحفوظ للاستخدام في طلبات السيرفر (أو null إذا لم يسجّل الدخول)
 Future<String?> savedIdToken() => _storage.read(key: _tokenKey);
 
+/// يمسح الجلسة المحلية عندما يرفضها السيرفر (401)، فيطلب التطبيق الدخول من جديد
+Future<void> clearExpiredSession() => _storage.delete(key: _tokenKey);
+
 /// يمسح التوكن المحفوظ ويخرج من Google
 Future<void> signOutFromServer() async {
+  // نلغي الجلسة على السيرفر أولاً، ثم نمسحها محلياً
+  final token = await _storage.read(key: _tokenKey);
+  if (token != null) {
+    try {
+      await http.post(
+        Uri.parse('$chatApiBase/api/auth/logout'),
+        headers: {'Authorization': 'Bearer $token'},
+      ).timeout(const Duration(seconds: 10));
+    } catch (_) {}
+  }
   await _storage.delete(key: _tokenKey);
   try {
     await GoogleSignIn().signOut();
