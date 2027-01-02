@@ -22,6 +22,7 @@ import 'jump_to_bottom.dart';
 import 'bans.dart';
 import 'reports.dart';
 import 'social_actions.dart';
+import 'chat_server_sync.dart';
 import 'verified_bubble.dart';
 import 'premium_send_effect.dart';
 import 'message_cleanup.dart';
@@ -441,6 +442,7 @@ class _ChatScreenState extends State<ChatScreen> {
         .ref('chat_marked_unread/$_myUid/$_chatId')
         .remove()
         .catchError((_) {});
+    syncChatMarkToServer(_chatId, _myUid, false);
 
     _clearedSub = FirebaseDatabase.instance
         .ref('chat_cleared/$_myUid/$_chatId')

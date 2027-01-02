@@ -4,11 +4,13 @@ import 'package:firebase_database/firebase_database.dart';
 import 'package:flutter/material.dart';
 
 import 'social_actions.dart';
+import 'chat_server_sync.dart';
 
 // مسح السجل يخصّ حسابي فقط: أسجّل وقت المسح في chat_cleared/<me>/<chatId>
 // فتُخفى الرسائل الأقدم منه عندي. لا يحذف شيئاً من عند الطرف الآخر.
 Future<void> clearChatHistoryForMe(String chatId) {
   final me = currentUserId()!;
+  syncChatClearToServer(chatId, me);
   return FirebaseDatabase.instance
       .ref('chat_cleared/$me/$chatId')
       .set(ServerValue.timestamp);

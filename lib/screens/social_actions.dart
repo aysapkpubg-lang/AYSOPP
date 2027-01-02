@@ -2,6 +2,7 @@ import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_database/firebase_database.dart';
 import 'package:flutter/material.dart';
 import 'groups.dart' show GroupAvatar;
+import 'chat_server_sync.dart';
 
 /// الحد الأقصى للتثبيت الشخصي (جروبات ودردشات معاً)
 const int kMaxPersonalPins = 5;
@@ -227,6 +228,7 @@ Future<void> setChatPref(String chatId, {bool? muted, bool? archived}) {
 
 /// تعليم الدردشة كغير مقروءة (أو إزالة العلامة). تُزال تلقائياً عند فتحها
 Future<void> setChatMarkedUnread(String chatId, bool marked) {
+  syncChatMarkToServer(chatId, currentUid(), marked);
   final ref = FirebaseDatabase.instance
       .ref('chat_marked_unread/${currentUid()}/$chatId');
   return marked ? ref.set(true) : ref.remove();
