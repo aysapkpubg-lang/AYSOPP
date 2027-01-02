@@ -99,6 +99,7 @@ Future<void> ensureGroupCode(String gid) async {
     if (code is String) {
       final index = db.ref('group_codes/$code');
       if (!(await index.get()).exists) await index.set(gid);
+      setGroupCodeOnServer(gid, code);
     }
   } catch (_) {}
 }

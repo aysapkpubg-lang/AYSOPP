@@ -62,3 +62,16 @@ Future<List<String>?> fetchMyServerGroupIds() async {
     return null;
   }
 }
+
+/// Stores the group's join code on the server (kept once set). Best effort.
+Future<void> setGroupCodeOnServer(String gid, String code) async {
+  try {
+    await http
+        .post(
+          Uri.parse('$chatApiBase/api/group/$gid/code'),
+          headers: await pmAuthHeaders(),
+          body: jsonEncode({'code': code}),
+        )
+        .timeout(const Duration(seconds: 15));
+  } catch (_) {}
+}
