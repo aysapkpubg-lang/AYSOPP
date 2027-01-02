@@ -433,8 +433,6 @@ class _ChatScreenState extends State<ChatScreen> {
       if (mounted) setState(() => _pins = activePins(e.snapshot.value));
     }, onError: (_) {});
 
-    // حفظ رسائل المحادثة محلياً
-    _messagesRef.orderByChild('time').limitToLast(100).keepSynced(true);
 
     _loadCachedMessages();
     _subscribeMessages();
