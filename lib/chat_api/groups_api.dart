@@ -75,3 +75,20 @@ Future<void> setGroupCodeOnServer(String gid, String code) async {
         .timeout(const Duration(seconds: 15));
   } catch (_) {}
 }
+
+/// Group id for a join code from the server, or null if not found / failed.
+Future<String?> fetchGroupIdByCode(String code) async {
+  try {
+    final res = await http
+        .get(
+          Uri.parse('$chatApiBase/api/groups/by-code/$code'),
+          headers: await pmAuthHeaders(),
+        )
+        .timeout(const Duration(seconds: 15));
+    if (res.statusCode != 200) return null;
+    final body = jsonDecode(res.body) as Map<String, dynamic>;
+    return '${body['id']}';
+  } catch (_) {
+    return null;
+  }
+}

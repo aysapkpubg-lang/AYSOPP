@@ -106,6 +106,9 @@ Future<void> ensureGroupCode(String gid) async {
 
 /// يبحث عن جروب برقمه الكامل عبر الفهرس
 Future<String?> findGroupByCode(String code) async {
+  // الخادم أولاً، ثم الفهرس القديم في Firebase احتياطاً
+  final fromServer = await fetchGroupIdByCode(code);
+  if (fromServer != null) return fromServer;
   final v =
       (await FirebaseDatabase.instance.ref('group_codes/$code').get()).value;
   return v is String ? v : null;
