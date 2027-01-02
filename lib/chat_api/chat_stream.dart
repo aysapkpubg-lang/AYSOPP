@@ -14,6 +14,18 @@ class ChatStream {
   static final StreamController<String> _ctrl =
       StreamController<String>.broadcast();
   static Stream<String> get events => _ctrl.stream;
+  static final StreamController<Map<String, dynamic>> _typingCtrl =
+      StreamController<Map<String, dynamic>>.broadcast();
+  static Stream<Map<String, dynamic>> get typingEvents => _typingCtrl.stream;
+  static final StreamController<Map<String, dynamic>> _reactCtrl =
+      StreamController<Map<String, dynamic>>.broadcast();
+  static Stream<Map<String, dynamic>> get reactionEvents => _reactCtrl.stream;
+  static final StreamController<Map<String, dynamic>> _pinCtrl =
+      StreamController<Map<String, dynamic>>.broadcast();
+  static Stream<Map<String, dynamic>> get pinEvents => _pinCtrl.stream;
+  static final StreamController<Map<String, dynamic>> _blockCtrl =
+      StreamController<Map<String, dynamic>>.broadcast();
+  static Stream<Map<String, dynamic>> get blockEvents => _blockCtrl.stream;
   static bool _running = false;
 
   static void start() {
@@ -50,6 +62,18 @@ class ChatStream {
                 if (data is Map && data['chatId'] is String) {
                   _ctrl.add(data['chatId'] as String);
                 }
+              } else if (event == 'typing') {
+                final data = jsonDecode(line.substring(5).trim());
+                if (data is Map) _typingCtrl.add(Map<String, dynamic>.from(data));
+              } else if (event == 'reaction') {
+                final data = jsonDecode(line.substring(5).trim());
+                if (data is Map) _reactCtrl.add(Map<String, dynamic>.from(data));
+              } else if (event == 'pin') {
+                final data = jsonDecode(line.substring(5).trim());
+                if (data is Map) _pinCtrl.add(Map<String, dynamic>.from(data));
+              } else if (event == 'block') {
+                final data = jsonDecode(line.substring(5).trim());
+                if (data is Map) _blockCtrl.add(Map<String, dynamic>.from(data));
               }
             } else if (line.isEmpty) {
               event = null;

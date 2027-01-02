@@ -14,6 +14,7 @@ import 'saved_messages.dart';
 import 'social_actions.dart';
 import 'group_invites.dart';
 import 'last_seen_exceptions_screen.dart';
+import '../chat_api/blocks_api.dart';
 import 'chat_text_size_screen.dart';
 import 'bubble_settings_screen.dart';
 import 'user_status.dart';
@@ -725,15 +726,11 @@ class _BlockedUsersScreenState extends State<BlockedUsersScreen> {
     final me = currentUid();
     final list = <MapEntry<String, Map<dynamic, dynamic>>>[];
     try {
-      final blocked = (await db.ref('blocks/$me').get()).value;
-      if (blocked is Map) {
-        for (final uid in blocked.keys) {
-          final u = (await db.ref('users/$uid').get()).value;
-          list.add(MapEntry(
-            '$uid',
-            u is Map ? Map<dynamic, dynamic>.from(u) : <dynamic, dynamic>{},
-          ));
-        }
+      for (final row in await fetchMyBlocks()) {
+        list.add(MapEntry(
+          '${row['uid']}',
+          {'name': row['display_name'], 'username': row['username']},
+        ));
       }
     } catch (_) {
       // نعرض القائمة الفارغة عند الفشل

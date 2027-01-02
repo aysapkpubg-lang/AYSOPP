@@ -4,6 +4,7 @@ import 'package:firebase_database/firebase_database.dart';
 import 'package:flutter/material.dart';
 import 'groups.dart' show GroupAvatar;
 import 'chat_server_sync.dart';
+import '../chat_api/blocks_api.dart';
 
 /// الحد الأقصى للتثبيت الشخصي (جروبات ودردشات معاً)
 const int kMaxPersonalPins = 5;
@@ -66,11 +67,14 @@ void _mirrorPin(String chatId, bool pinned) {
 Future<void> setBlocked(String other, bool blocked) {
   final me = currentUid();
   final chatId = chatIdWith(other);
-  return FirebaseDatabase.instance.ref().update({
+  final firebaseWrite = FirebaseDatabase.instance.ref().update({
     'blocks/$me/$other': blocked ? true : null,
     'hidden_from/$other/$me': blocked ? true : null,
     'chat_blocks/$chatId/$me': blocked ? true : null,
   });
+  // الخادم يمنع المراسلة، وFirebase يُبقي إخفاء الملف الشخصي
+  return Future.wait([firebaseWrite, setServerBlock(other, blocked)])
+      .then((_) {});
 }
 
 /// حذف الدردشة من جهتي: تُحذف رسائلي فيها من السيرفر، ورسائل الطرف الآخر تبقى.

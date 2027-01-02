@@ -24,6 +24,10 @@ import 'bans.dart';
 import 'reports.dart';
 import 'social_actions.dart';
 import '../chat_api/chat_stream.dart';
+import '../chat_api/typing_api.dart';
+import '../chat_api/reactions_api.dart';
+import '../chat_api/pins_api.dart';
+import '../chat_api/blocks_api.dart';
 import 'chat_server_sync.dart';
 import 'verified_bubble.dart';
 import 'premium_send_effect.dart';
@@ -71,12 +75,9 @@ class _ChatScreenState extends State<ChatScreen> {
   // حالة التواجد للطرف الآخر (مشغول/بعيد)
   late final Stream<UserStatus> _otherStatusStream =
       watchUserStatus(widget.otherUid);
-  late final DatabaseReference _myTypingRef =
-      FirebaseDatabase.instance.ref('chats/$_chatId/typing/$_myUid');
-  late final DatabaseReference _otherTypingRef =
-      FirebaseDatabase.instance.ref('chats/$_chatId/typing/${widget.otherUid}');
-
-  StreamSubscription<DatabaseEvent>? _typingSub;
+  // الكتابة الجارية تمر عبر البث الفوري للخادم ولا تُخزَّن
+  StreamSubscription<Map<String, dynamic>>? _typingSub;
+  Timer? _otherTypingTimer;
   bool _otherTyping = false;
 
   // مدة بقاء الرسالة قبل حذفها تلقائياً
@@ -166,9 +167,7 @@ class _ChatScreenState extends State<ChatScreen> {
   bool _jumping = false;
   // الرسائل المثبتة في هذه الدردشة (الأحدث تثبيتاً أولاً)
   List<Map<String, dynamic>> _pins = [];
-  StreamSubscription<DatabaseEvent>? _pinSub;
-  DatabaseReference get _pinsRef =>
-      FirebaseDatabase.instance.ref('chat_pins/$_chatId');
+  StreamSubscription<Map<String, dynamic>>? _pinSub;
   bool _isPinned(String id) => _pins.any((p) => p['id'] == id);
 
   // الرسائل المحفوظة بنجمة (معرّفات فقط، لعرض النجمة وحالة الخيار)
@@ -189,16 +188,15 @@ class _ChatScreenState extends State<ChatScreen> {
   }
 
   Future<void> _togglePin(Map<String, dynamic> m) async {
-    final err = await setMessagePin(
-      pinsRef: _pinsRef,
-      uid: _myUid,
-      message: m,
-      pin: !_isPinned(m['id'] as String),
+    final err = await setChatPin(
+      widget.otherUid,
+      m['id'] as String,
+      !_isPinned(m['id'] as String),
     );
     if (err != null) _showMessage(err);
   }
   // من حظر من في هذه الدردشة
-  StreamSubscription<DatabaseEvent>? _blockSub;
+  StreamSubscription<Map<String, dynamic>>? _blockSub;
   Map<dynamic, dynamic> _chatBlocks = {};
   bool get _blockedByOther => _chatBlocks.keys.any((k) => k != _myUid);
   bool get _iBlockedThem => _chatBlocks.containsKey(_myUid);
@@ -223,23 +221,16 @@ class _ChatScreenState extends State<ChatScreen> {
 
   // التفاعلات بالإيموجي: معرّف الرسالة ← {معرّف المستخدم: الإيموجي}
   Map<String, Map<String, String>> _reactions = {};
-  StreamSubscription<DatabaseEvent>? _reactSub;
+  StreamSubscription<Map<String, dynamic>>? _reactSub;
 
   Future<void> _toggleReaction(String msgId, String emoji) async {
     final target = _byId[msgId];
     if (target != null && _isExpired(target)) return;
-    final ref = FirebaseDatabase.instance
-        .ref('chat_reactions/$_chatId/$msgId/$_myUid');
-    try {
-      // الضغط على نفس الإيموجي مرة أخرى يلغي التفاعل
-      if (_reactions[msgId]?[_myUid] == emoji) {
-        await ref.remove();
-      } else {
-        await ref.set(emoji);
-      }
-    } catch (_) {
-      _showMessage('تعذّر حفظ التفاعل');
-    }
+    // الضغط على نفس الإيموجي مرة أخرى يلغي التفاعل
+    final removing = _reactions[msgId]?[_myUid] == emoji;
+    // الشاشة تتحدث من البث الفوري، فلا حاجة لتحديثها هنا
+    final ok = await setChatReaction(widget.otherUid, msgId, removing ? null : emoji);
+    if (!ok) _showMessage('تعذّر حفظ التفاعل');
   }
 
   // قائمة اختيار الإيموجي عند الضغطة الواحدة على الرسالة
@@ -332,13 +323,20 @@ class _ChatScreenState extends State<ChatScreen> {
     _banSub = watchBans(_myUid).listen((b) {
       if (mounted) setState(() => _dmBanned = b.effective.dm);
     }, onError: (_) {});
-    _blockSub = FirebaseDatabase.instance
-        .ref('chat_blocks/$_chatId')
-        .onSaved
-        .listen((e) {
-      final v = e.snapshot.value;
-      if (mounted) setState(() => _chatBlocks = v is Map ? v : {});
-    }, onError: (_) {});
+    // حالة الحظر تُحمَّل من الخادم، وتُعاد قراءتها عند أي تغيير
+    void loadBlockState() {
+      fetchChatBlockState(widget.otherUid).then((s) {
+        if (!mounted) return;
+        setState(() => _chatBlocks = {
+              if (s.iBlockedThem) _myUid: true,
+              if (s.blockedByOther) widget.otherUid: true,
+            });
+      });
+    }
+    loadBlockState();
+    _blockSub = ChatStream.blockEvents.listen((e) {
+      if (e['chatId'] == _chatId) loadBlockState();
+    });
     _meVerSub = FirebaseDatabase.instance
         .ref('users/$_myUid')
         .onSaved
@@ -366,14 +364,19 @@ class _ChatScreenState extends State<ChatScreen> {
       final v = e.snapshot.value;
       if (mounted) setState(() => _otherStyle = v is String ? v : null);
     }, onError: (_) {});
-    // إزالة حالة الكتابة تلقائياً إذا انقطع الاتصال
-    _myTypingRef.onDisconnect().remove();
-
-    _typingSub = _otherTypingRef.onSaved.listen((event) {
-      if (mounted) {
-        setState(() => _otherTyping = event.snapshot.value == true);
+    _typingSub = ChatStream.typingEvents.listen((e) {
+      if (!mounted) return;
+      if (e['from'] != widget.otherUid || e['chatId'] != _chatId) return;
+      final typing = e['typing'] == true;
+      _otherTypingTimer?.cancel();
+      setState(() => _otherTyping = typing);
+      // إذا فُقد حدث "توقف" لأي سبب تنطفئ الحالة تلقائياً
+      if (typing) {
+        _otherTypingTimer = Timer(const Duration(seconds: 5), () {
+          if (mounted) setState(() => _otherTyping = false);
+        });
       }
-    }, onError: (_) {});
+    });
 
     _offsetSub = FirebaseDatabase.instance
         .ref('.info/serverTimeOffset')
@@ -392,23 +395,26 @@ class _ChatScreenState extends State<ChatScreen> {
 
 
     // التفاعلات بالإيموجي لكل رسائل المحادثة
-    _reactSub = FirebaseDatabase.instance
-        .ref('chat_reactions/$_chatId')
-        .onSaved
-        .listen((e) {
-      final v = e.snapshot.value;
-      final out = <String, Map<String, String>>{};
-      if (v is Map) {
-        v.forEach((msgId, users) {
-          if (users is Map) {
-            out[msgId.toString()] = {
-              for (final u in users.entries) u.key.toString(): u.value.toString(),
-            };
-          }
-        });
-      }
-      if (mounted) setState(() => _reactions = out);
-    }, onError: (_) {});
+    // التفاعلات تُحمَّل من الخادم عند الفتح، ثم تُحدَّث من البث الفوري
+    fetchChatReactions(widget.otherUid).then((all) {
+      if (mounted) setState(() => _reactions = all);
+    });
+    _reactSub = ChatStream.reactionEvents.listen((e) {
+      if (!mounted || e['chatId'] != _chatId) return;
+      final msgId = e['msgId'] as String?;
+      final uid = e['uid'] as String?;
+      if (msgId == null || uid == null) return;
+      final emoji = e['emoji'] as String?;
+      setState(() {
+        final m = Map<String, String>.from(_reactions[msgId] ?? {});
+        if (emoji == null) {
+          m.remove(uid);
+        } else {
+          m[uid] = emoji;
+        }
+        _reactions = {..._reactions, msgId: m};
+      });
+    });
 
     // الرسائل المثبتة في الدردشة
     // استعادة المسودة المحفوظة لهذه المحادثة (مرة واحدة عند الفتح)
@@ -430,9 +436,16 @@ class _ChatScreenState extends State<ChatScreen> {
       final ids = v is Map ? v.keys.map((k) => k.toString()).toSet() : <String>{};
       if (mounted) setState(() => _savedIds = ids);
     }, onError: (_) {});
-    _pinSub = _pinsRef.onSaved.listen((e) {
-      if (mounted) setState(() => _pins = activePins(e.snapshot.value));
-    }, onError: (_) {});
+    // التثبيتات تُحمَّل من الخادم، وتُعاد قراءتها عند أي تغيير
+    void loadPins() {
+      fetchChatPins(widget.otherUid).then((list) {
+        if (mounted) setState(() => _pins = list);
+      });
+    }
+    loadPins();
+    _pinSub = ChatStream.pinEvents.listen((e) {
+      if (e['chatId'] == _chatId) loadPins();
+    });
 
 
     _loadCachedMessages();
@@ -568,7 +581,8 @@ class _ChatScreenState extends State<ChatScreen> {
     _offsetSub?.cancel();
     _typingTimer?.cancel();
     _expiryTimer?.cancel();
-    _myTypingRef.remove();
+    sendTypingToServer(widget.otherUid, false);
+    _otherTypingTimer?.cancel();
     _controller.dispose();
     _format.dispose();
     super.dispose();
@@ -740,6 +754,7 @@ class _ChatScreenState extends State<ChatScreen> {
   }
 
   bool _typingSent = false;
+  DateTime _lastTypingSentAt = DateTime.fromMillisecondsSinceEpoch(0);
   final IncomingSoundTracker _incomingSounds = IncomingSoundTracker();
 
   // ---------- المسودات ----------
@@ -765,14 +780,17 @@ class _ChatScreenState extends State<ChatScreen> {
   void _onTyping(String _) {
     _scheduleDraft();
     // الكتابة تُرسل مرة واحدة فقط، لا عند كل حرف
-    if (!_typingSent) {
+    // نرسل "يكتب" ثم نجدده كل ثانيتين تقريباً ما دام المستخدم يكتب
+    final now = DateTime.now();
+    if (!_typingSent || now.difference(_lastTypingSentAt) > const Duration(seconds: 2)) {
       _typingSent = true;
-      _myTypingRef.set(true);
+      _lastTypingSentAt = now;
+      sendTypingToServer(widget.otherUid, true);
     }
     _typingTimer?.cancel();
     _typingTimer = Timer(const Duration(seconds: 2), () {
       _typingSent = false;
-      _myTypingRef.remove();
+      sendTypingToServer(widget.otherUid, false);
     });
   }
 
@@ -804,7 +822,7 @@ class _ChatScreenState extends State<ChatScreen> {
 
     _typingTimer?.cancel();
     _typingSent = false;
-    _myTypingRef.remove();
+    sendTypingToServer(widget.otherUid, false);
 
     final localId = _messagesRef.push().key!;
     final item = <String, dynamic>{
@@ -858,6 +876,13 @@ class _ChatScreenState extends State<ChatScreen> {
             }),
           )
           .timeout(const Duration(seconds: 15));
+      if (sendRes.statusCode == 403) {
+        // الحظر في أحد الاتجاهين: تُزال الرسالة ولا تُعاد المحاولة
+        _outbox.removeWhere((o) => o['id'] == id);
+        _render();
+        _showMessage('لا يمكنك مراسلة هذا المستخدم');
+        return;
+      }
       if (sendRes.statusCode != 201 && sendRes.statusCode != 200) {
         throw Exception('send failed ${sendRes.statusCode}');
       }
@@ -1297,8 +1322,6 @@ class _ChatScreenState extends State<ChatScreen> {
     }
     try {
       await _serverDelete(m['id'] as String);
-      // إزالة تثبيت الرسالة المحذوفة معها
-      await _pinsRef.child(m['id'] as String).remove().catchError((_) {});
     } catch (e) {
       _showMessage('تعذر حذف الرسالة: $e');
     }
@@ -1463,7 +1486,6 @@ class _ChatScreenState extends State<ChatScreen> {
       final id = m['id'] as String;
       if (_isExpired(m)) return _deleteLocal(id);
       await _serverDelete(id).catchError((_) {});
-      await _pinsRef.child(id).remove().catchError((_) {});
     }));
     _clearSel();
   }
