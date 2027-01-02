@@ -1,3 +1,4 @@
+import '../chat_api/profile_extra.dart';
 import 'package:firebase_database/firebase_database.dart';
 import '../data/local_store.dart';
 import 'package:flutter/material.dart';
@@ -90,9 +91,8 @@ class SocialLinksCard extends StatefulWidget {
 }
 
 class _SocialLinksCardState extends State<SocialLinksCard> {
-  late final DatabaseReference _ref =
-      FirebaseDatabase.instance.ref('social_links/${widget.uid}');
-  late final Stream<DatabaseEvent> _stream = _ref.onSaved;
+  late final Future<Map<String, dynamic>?> _future =
+      fetchProfileExtra(widget.uid);
 
   void _snack(String text) {
     if (!mounted) return;
@@ -192,11 +192,11 @@ class _SocialLinksCardState extends State<SocialLinksCard> {
 
   @override
   Widget build(BuildContext context) {
-    return StreamBuilder<DatabaseEvent>(
-      stream: _stream,
+    return FutureBuilder<Map<String, dynamic>?>(
+      future: _future,
       builder: (context, snap) {
         final links = <String, String>{};
-        final v = snap.data?.snapshot.value;
+        final v = snap.data?['social_links'];
         if (v is Map) {
           for (final p in kSocialPlatforms) {
             final raw = v[p.id];

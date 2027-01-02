@@ -1,4 +1,4 @@
-import 'package:firebase_database/firebase_database.dart';
+import '../chat_api/profile_extra.dart';
 import '../data/local_store.dart';
 import 'package:flutter/material.dart';
 import 'profile_widgets.dart';
@@ -7,7 +7,7 @@ import 'profile_widgets.dart';
 const int kMaxBioLength = 300;
 
 /// بطاقة السيرة الذاتية في الملف الشخصي، للعرض فقط.
-/// تُحفظ في users/<uid>/bio = {text, align} وتُعدَّل من شاشة تعديل الملف الشخصي.
+/// تُقرأ من الخادم، وتُعدَّل من شاشة تعديل الملف الشخصي. النص دائماً في الوسط.
 class BioCard extends StatefulWidget {
   const BioCard({super.key, required this.uid, this.editable = false});
 
@@ -21,18 +21,16 @@ class BioCard extends StatefulWidget {
 }
 
 class _BioCardState extends State<BioCard> {
-  late final DatabaseReference _ref =
-      FirebaseDatabase.instance.ref('users/${widget.uid}/bio');
-  late final Stream<DatabaseEvent> _stream = _ref.onSaved;
+  late final Future<Map<String, dynamic>?> _future =
+      fetchProfileExtra(widget.uid);
 
   @override
   Widget build(BuildContext context) {
-    return StreamBuilder<DatabaseEvent>(
-      stream: _stream,
+    return FutureBuilder<Map<String, dynamic>?>(
+      future: _future,
       builder: (context, snap) {
-        final v = snap.data?.snapshot.value;
-        final text = v is Map ? '${v['text'] ?? ''}'.trim() : '';
-        final centered = v is Map && v['align'] == 'center';
+        final raw = snap.data?['bio'];
+        final text = raw is String ? raw.trim() : '';
         // لا تظهر أثناء التحميل، ولا إن كانت فارغة
         final visible = snap.hasData && text.isNotEmpty;
         return AnimatedSize(
@@ -40,14 +38,14 @@ class _BioCardState extends State<BioCard> {
           curve: Curves.easeOutCubic,
           alignment: Alignment.topCenter,
           child: visible
-              ? _card(context, text, centered)
+              ? _card(context, text)
               : const SizedBox(width: double.infinity),
         );
       },
     );
   }
 
-  Widget _card(BuildContext context, String text, bool centered) {
+  Widget _card(BuildContext context, String text) {
     final scheme = Theme.of(context).colorScheme;
     return Container(
       width: double.infinity,
@@ -72,7 +70,7 @@ class _BioCardState extends State<BioCard> {
           const SizedBox(height: 10),
           Text(
             text,
-            textAlign: centered ? TextAlign.center : TextAlign.start,
+            textAlign: TextAlign.center,
             textDirection: _directionOf(text),
             style: const TextStyle(fontSize: 14, height: 1.7),
           ),

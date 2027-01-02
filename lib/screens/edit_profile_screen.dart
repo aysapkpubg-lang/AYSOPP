@@ -1,3 +1,4 @@
+import '../chat_api/profile_extra.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import '../chat_api/current_user.dart';
 import 'package:firebase_database/firebase_database.dart';
@@ -126,17 +127,14 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
       _usernameWait =
           _remaining(data['usernameChangedAt'], kUsernameChangeCooldown, nowMs);
 
-      final bioRaw = data['bio'];
-      if (bioRaw is Map) {
-        _oldBio = '${bioRaw['text'] ?? ''}'.trim();
-        _oldBioCentered = bioRaw['align'] == 'center';
-      }
+      final extra = await fetchProfileExtra(_uid);
+      final bioRaw = extra?['bio'];
+      if (bioRaw is String) _oldBio = bioRaw.trim();
       _bio.text = _oldBio;
       _bioCentered = _oldBioCentered;
 
       try {
-        final linksSnap = await db.ref('social_links/$_uid').get();
-        final lv = linksSnap.value;
+        final lv = extra?['social_links'];
         if (lv is Map) {
           for (final p in kSocialPlatforms) {
             final raw = lv[p.id];
@@ -203,7 +201,7 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
 
     final nameChanged = !_nameLocked && name != _oldName;
     final usernameChanged = !_usernameLocked && newUsername != _oldUsername;
-    final bioChanged = bioText != _oldBio || _bioCentered != _oldBioCentered;
+    final bioChanged = bioText != _oldBio;
     final linksChanged = !_sameLinks(links, _oldLinks);
 
     if (!nameChanged && !usernameChanged && !bioChanged && !linksChanged) {
@@ -248,19 +246,12 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
         await db.ref('users/$_uid').update(updates);
       }
 
-      if (bioChanged) {
-        await db.ref('users/$_uid/bio').set(bioText.isEmpty
-            ? null
-            : {
-                'text': bioText,
-                'align': _bioCentered ? 'center' : 'start',
-              });
-      }
-
-      if (linksChanged) {
-        await db
-            .ref('social_links/$_uid')
-            .set(links.isEmpty ? null : links);
+      if (bioChanged || linksChanged) {
+        final saved = await saveProfileExtra(
+          bio: bioChanged ? bioText : null,
+          links: linksChanged ? links : null,
+        );
+        if (!saved) throw Exception('تعذر حفظ التعديلات على الخادم');
       }
 
       // تحرير الاسم القديم بعد نجاح التحديث (فشله لا يلغي الحفظ)
@@ -452,7 +443,7 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
             minLines: 4,
             maxLines: 7,
             maxLength: kMaxBioLength,
-            textAlign: _bioCentered ? TextAlign.center : TextAlign.start,
+            textAlign: TextAlign.center,
             decoration: InputDecoration(
               hintText: 'اكتب نبذة عنك...',
               filled: true,
@@ -462,23 +453,6 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
               focusedBorder: border.copyWith(
                   borderSide: BorderSide(color: scheme.primary, width: 1.5)),
             ),
-          ),
-          const SizedBox(height: 8),
-          SegmentedButton<bool>(
-            segments: const [
-              ButtonSegment(
-                value: false,
-                icon: Icon(Icons.format_align_right_rounded),
-                label: Text('محاذاة عادية'),
-              ),
-              ButtonSegment(
-                value: true,
-                icon: Icon(Icons.format_align_center_rounded),
-                label: Text('توسيط'),
-              ),
-            ],
-            selected: {_bioCentered},
-            onSelectionChanged: (s) => setState(() => _bioCentered = s.first),
           ),
         ],
       ),
