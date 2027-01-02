@@ -39,3 +39,16 @@ Future<Map<String, String>?> fetchServerChatDrafts() async {
     return null;
   }
 }
+
+/// Saves (or clears, when empty) the draft of a group on the server.
+Future<void> saveServerGroupDraft(String groupId, String text) async {
+  try {
+    await http
+        .patch(
+          Uri.parse('$chatApiBase/api/group/$groupId/draft'),
+          headers: await pmAuthHeaders(),
+          body: jsonEncode({'text': text}),
+        )
+        .timeout(const Duration(seconds: 15));
+  } catch (_) {}
+}

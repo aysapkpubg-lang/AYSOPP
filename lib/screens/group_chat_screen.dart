@@ -1,3 +1,4 @@
+import '../chat_api/chat_drafts.dart';
 import 'dart:async';
 import 'dart:math' as math;
 
@@ -678,6 +679,7 @@ class _GroupChatScreenState extends State<GroupChatScreen> {
     if (_draftTimer?.isActive ?? false) {
       _draftTimer!.cancel();
       saveDraft(_myUid, widget.groupId, _controller.text);
+      saveServerGroupDraft(widget.groupId, _controller.text);
     }
     _draftSub?.cancel();
     _ownerSub?.cancel();
@@ -967,6 +969,7 @@ class _GroupChatScreenState extends State<GroupChatScreen> {
     _draftTimer?.cancel();
     _draftTimer = Timer(const Duration(milliseconds: 800), () {
       saveDraft(_myUid, widget.groupId, _controller.text);
+      saveServerGroupDraft(widget.groupId, _controller.text);
     });
   }
 
@@ -1029,6 +1032,7 @@ class _GroupChatScreenState extends State<GroupChatScreen> {
       // أُرسلت الرسالة، فالمسودة لم تعد لازمة
       _draftTimer?.cancel();
       saveDraft(_myUid, widget.groupId, '');
+      saveServerGroupDraft(widget.groupId, '');
     }
     setState(() => _replyTo = null);
 
