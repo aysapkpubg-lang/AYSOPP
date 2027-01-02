@@ -1,0 +1,64 @@
+import 'dart:convert';
+
+import 'package:http/http.dart' as http;
+
+import '../screens/pm_chat.dart' show pmAuthHeaders;
+import 'server_auth.dart' show chatApiBase;
+
+/// Mirrors a group create/update to the server. Best effort.
+Future<void> syncGroupToServer(
+    String id, String name, String description, String ownerUid) async {
+  try {
+    await http
+        .post(
+          Uri.parse('$chatApiBase/api/groups/sync'),
+          headers: await pmAuthHeaders(),
+          body: jsonEncode({
+            'id': id,
+            'name': name,
+            'description': description,
+            'ownerUid': ownerUid,
+          }),
+        )
+        .timeout(const Duration(seconds: 15));
+  } catch (_) {}
+}
+
+Future<void> joinGroupOnServer(String gid) async {
+  try {
+    await http
+        .post(
+          Uri.parse('$chatApiBase/api/group/$gid/join'),
+          headers: await pmAuthHeaders(),
+        )
+        .timeout(const Duration(seconds: 15));
+  } catch (_) {}
+}
+
+Future<void> leaveGroupOnServer(String gid) async {
+  try {
+    await http
+        .delete(
+          Uri.parse('$chatApiBase/api/group/$gid/membership'),
+          headers: await pmAuthHeaders(),
+        )
+        .timeout(const Duration(seconds: 15));
+  } catch (_) {}
+}
+
+/// My group ids from the server, or null if the request failed.
+Future<List<String>?> fetchMyServerGroupIds() async {
+  try {
+    final res = await http
+        .get(
+          Uri.parse('$chatApiBase/api/groups/mine'),
+          headers: await pmAuthHeaders(),
+        )
+        .timeout(const Duration(seconds: 15));
+    if (res.statusCode != 200) return null;
+    final rows = (jsonDecode(res.body) as List).cast<Map<String, dynamic>>();
+    return rows.map((r) => '${r['id']}').toList();
+  } catch (_) {
+    return null;
+  }
+}

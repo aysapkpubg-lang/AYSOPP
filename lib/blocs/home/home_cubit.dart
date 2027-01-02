@@ -1,3 +1,4 @@
+import '../../chat_api/groups_api.dart';
 import '../../chat_api/chat_drafts.dart';
 import '../../chat_api/chat_prefs.dart';
 import '../../chat_api/chat_list.dart';
@@ -56,8 +57,6 @@ class HomeCubit extends Cubit<HomeState> {
     _watch('pinned_groups',
         (v) => _set(state.copyWith(adminPinned: _ids(v))));
     _watch('user_pins/$myUid', (v) => _set(state.copyWith(myPins: _ids(v))));
-    _watch('user_groups/$myUid',
-        (v) => _set(state.copyWith(myGroups: _ids(v))));
     _startServerChats();
     _loadCachedChats();
     // حذف الرسائل المنتهية عند فتح التطبيق
@@ -118,6 +117,7 @@ class HomeCubit extends Cubit<HomeState> {
 
   Future<void> _refreshChats() async {
     _refreshPrefs();
+    _refreshMyGroups();
     _refreshServerDrafts();
     final rows = await fetchServerChats();
     if (rows == null || isClosed) return;
@@ -178,6 +178,13 @@ class HomeCubit extends Cubit<HomeState> {
     if (d == null || isClosed) return;
     _srvDrafts = d;
     _set(state.copyWith(drafts: {..._fbDrafts, ..._srvDrafts}));
+  }
+
+  // قائمة مجموعاتي من الخادم
+  Future<void> _refreshMyGroups() async {
+    final ids = await fetchMyServerGroupIds();
+    if (ids == null || isClosed) return;
+    _set(state.copyWith(myGroups: ids));
   }
 
   void _set(HomeState next) {

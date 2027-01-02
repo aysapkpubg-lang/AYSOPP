@@ -1,3 +1,4 @@
+import '../chat_api/groups_api.dart';
 import 'dart:math';
 
 import 'package:firebase_auth/firebase_auth.dart';
@@ -158,6 +159,7 @@ Future<void> healOwnedGroupCodes() async {
 
 /// الانضمام للجروب العام مباشرة (القواعد تمنع المحظور من الانضمام)
 Future<void> joinGroup(String gid) {
+  joinGroupOnServer(gid);
   return FirebaseDatabase.instance.ref().update({
     'group_members/$gid/$_myUid': {
       'role': 'member',
@@ -277,6 +279,7 @@ Future<void> unmuteMember(String gid, String uid) {
 
 /// مغادرة الجروب
 Future<void> leaveGroup(String gid) async {
+  leaveGroupOnServer(gid);
   // التثبيت الشخصي للجروب يُلغى عند المغادرة حتى لا يحسب من الحد
   await FirebaseDatabase.instance
       .ref('user_pins/$_myUid/$gid')
@@ -469,6 +472,7 @@ Future<bool> showGroupEditor(BuildContext context,
         },
         if (pinned) 'pinned_groups/${ref.key}': true,
       });
+      syncGroupToServer(ref.key!, name, desc, _myUid);
     } else {
       await db.ref().update({
         'groups/${existing.id}/name': name,
