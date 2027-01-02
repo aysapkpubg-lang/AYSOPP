@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:firebase_auth/firebase_auth.dart';
@@ -53,4 +54,20 @@ String? otherUidOfChat(String chatId) {
   if (me == null) return null;
   final other = chatId.split('_').firstWhere((p) => p != me, orElse: () => '');
   return other.isEmpty ? null : other;
+}
+
+/// A change made on this device, published so the home list updates at once
+/// (without waiting for the server round-trip).
+class ChatPrefEvent {
+  const ChatPrefEvent(this.chatId, this.key, this.value);
+  final String chatId;
+  final String key; // 'archived' or 'pinned'
+  final bool value;
+}
+
+final StreamController<ChatPrefEvent> chatPrefChanges =
+    StreamController<ChatPrefEvent>.broadcast();
+
+void emitChatPref(String chatId, String key, bool value) {
+  chatPrefChanges.add(ChatPrefEvent(chatId, key, value));
 }

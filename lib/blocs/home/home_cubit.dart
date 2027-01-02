@@ -109,6 +109,7 @@ class HomeCubit extends Cubit<HomeState> {
   // قائمة المحادثات من الخادم: عند البدء، وعند وصول رسالة، وكل 20 ثانية احتياطاً
   void _startServerChats() {
     _refreshChats();
+    _subs.add(chatPrefChanges.stream.listen(_applyPref));
     _subs.add(ChatStream.events.listen((_) => _refreshChats()));
     _subs.add(Stream.periodic(const Duration(seconds: 20))
         .listen((_) => _refreshChats()));
@@ -126,6 +127,24 @@ class HomeCubit extends Cubit<HomeState> {
         .toList();
     _set(state.copyWith(chats: chats));
     AppDatabase.instance.saveHomeChats(myUid, chats).catchError((_) {});
+  }
+
+  // تطبيق تغيير أرشفة أو تثبيت فوراً على الشاشة
+  void _applyPref(ChatPrefEvent e) {
+    if (e.key == 'archived') {
+      final s = Set<String>.from(state.archivedIds);
+      if (e.value) {
+        s.add(e.chatId);
+      } else {
+        s.remove(e.chatId);
+      }
+      _set(state.copyWith(archivedIds: s));
+    } else if (e.key == 'pinned') {
+      final l = List<String>.from(state.chatPins)..remove(e.chatId);
+      if (e.value) l.add(e.chatId);
+      l.sort();
+      _set(state.copyWith(chatPins: l));
+    }
   }
 
   // الأرشيف والتثبيت من الخادم

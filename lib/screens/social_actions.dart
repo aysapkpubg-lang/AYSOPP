@@ -53,6 +53,7 @@ Future<String?> setPersonalPin({
 }
 
 void _mirrorPin(String chatId, bool pinned) {
+  emitChatPref(chatId, 'pinned', pinned);
   final other = otherUidOfChat(chatId);
   if (other != null) saveChatPref(other, pinned: pinned);
 }
@@ -232,6 +233,7 @@ Future<void> setChatPref(String chatId, {bool? muted, bool? archived}) {
     if (archived != null) 'archived': archived,
   };
   final otherPref = otherUidOfChat(chatId);
+  if (archived != null) emitChatPref(chatId, 'archived', archived);
   if (otherPref != null) {
     saveChatPref(otherPref, archived: archived, muted: muted);
   }
