@@ -2,7 +2,7 @@ import 'dart:async';
 import 'package:firebase_auth/firebase_auth.dart';
 import '../chat_api/current_user.dart';
 import 'package:firebase_database/firebase_database.dart';
-import '../chat_api/groups_api.dart' show banMemberOnServer, unbanMemberOnServer;
+import '../chat_api/groups_api.dart' show banMemberOnServer, unbanMemberOnServer, fetchGroupInfoOnServer, fetchGroupSettingsOnServer, fetchJoinRequestsOnServer, fetchMembersOnServer, fetchMyJoinPendingOnServer, fetchMyRoleOnServer;
 import '../data/local_store.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
