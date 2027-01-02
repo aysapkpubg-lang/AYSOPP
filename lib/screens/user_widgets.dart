@@ -1,3 +1,4 @@
+import '../chat_api/presence_api.dart';
 import 'dart:async';
 
 import 'package:firebase_database/firebase_database.dart';
@@ -328,7 +329,7 @@ class PresenceLive extends StatefulWidget {
 }
 
 class _PresenceLiveState extends State<PresenceLive> {
-  StreamSubscription<DatabaseEvent>? _presenceSub;
+  StreamSubscription<dynamic>? _presenceSub;
   StreamSubscription<DatabaseEvent>? _lastSeenSub;
   Map<dynamic, dynamic> _presence = {};
   Object? _lastSeen;
@@ -346,16 +347,22 @@ class _PresenceLiveState extends State<PresenceLive> {
     _presence = {};
     _lastSeen = null;
     final db = FirebaseDatabase.instance;
-    _presenceSub = db.ref('presence/${widget.uid}').onValue.listen((e) {
-      final v = e.snapshot.value;
-      if (mounted) setState(() => _presence = v is Map ? v : {});
-    }, onError: (_) {});
+    // الاتصال من الخادم: يُحدَّث كل 20 ثانية (متصل = نبضة خلال آخر 90 ثانية)
+    _pollOnline();
+    _presenceSub = Stream.periodic(const Duration(seconds: 20))
+        .listen((_) => _pollOnline());
     _lastSeenSub = db.ref('last_seen/${widget.uid}').onValue.listen((e) {
       if (mounted) setState(() => _lastSeen = e.snapshot.value);
     }, onError: (_) {
       // الخصوصية تمنع القراءة: نُخفي آخر ظهور فقط ويبقى الاتصال كما هو
       if (mounted) setState(() => _lastSeen = null);
     });
+  }
+
+  Future<void> _pollOnline() async {
+    final p = await fetchUserPresence(widget.uid);
+    if (!mounted) return;
+    setState(() => _presence = p == null ? {} : {'online': p['online'] == true});
   }
 
   @override
