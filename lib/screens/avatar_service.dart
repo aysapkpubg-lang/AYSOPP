@@ -64,3 +64,23 @@ Future<String?> _pickAndSave(String path) async {
   await FirebaseDatabase.instance.ref(path).set(b64);
   return b64;
 }
+
+/// يختار صورة من المعرض ويعيد نصها (base64) دون حفظها في Firebase.
+/// الحفظ يتم على الخادم من شاشة التعديل.
+Future<String?> pickAvatarForServer() async {
+  final picked = await ImagePicker().pickImage(
+    source: ImageSource.gallery,
+    maxWidth: 256,
+    maxHeight: 256,
+    imageQuality: 70,
+  );
+  if (picked == null) return null;
+
+  final Uint8List bytes = await picked.readAsBytes();
+  final String b64 = base64Encode(bytes);
+
+  if (b64.length > kMaxAvatarChars) {
+    throw Exception('الصورة كبيرة، اختر صورة أصغر');
+  }
+  return b64;
+}

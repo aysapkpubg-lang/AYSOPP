@@ -115,19 +115,18 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
       final nowMs = DateTime.now().millisecondsSinceEpoch + offset;
 
       try {
-        final av = await db.ref('avatars/$_uid').get();
-        _avatar = avatarProvider(av.value is String ? av.value as String : null);
+        _avatar = avatarProvider((await fetchProfileExtra(_uid))?['avatar'] as String?);
       } catch (_) {}
 
-      _oldName = (data['name'] ?? '') as String;
-      _oldUsername = (data['username'] ?? '') as String;
+      final extra = await fetchProfileExtra(_uid);
+      _oldName = (extra?['display_name'] ?? data['name'] ?? '') as String;
+      _oldUsername = (extra?['username'] ?? data['username'] ?? '') as String;
       _name.text = _oldName;
       _username.text = _oldUsername;
-      _nameWait = _remaining(data['nameChangedAt'], kNameChangeCooldown, nowMs);
+      _nameWait = _remaining(extra?['name_changed_at_ms'], kNameChangeCooldown, nowMs);
       _usernameWait =
-          _remaining(data['usernameChangedAt'], kUsernameChangeCooldown, nowMs);
+          _remaining(extra?['username_changed_at_ms'], kUsernameChangeCooldown, nowMs);
 
-      final extra = await fetchProfileExtra(_uid);
       final bioRaw = extra?['bio'];
       if (bioRaw is String) _oldBio = bioRaw.trim();
       _bio.text = _oldBio;
@@ -157,7 +156,13 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
     if (_avatarBusy) return;
     setState(() => _avatarBusy = true);
     try {
-      final b64 = await pickAndSaveAvatar();
+      final b64 = await pickAvatarForServer();
+      if (b64 != null) {
+        final status = await saveProfileAccount(avatar: b64);
+        if (status != 200) throw Exception('تعذر حفظ الصورة على الخادم');
+        // نسخة احتياطية في Firebase للشاشات التي ما زالت تقرأ منه
+        await FirebaseDatabase.instance.ref('avatars/$_uid').set(b64);
+      }
       if (b64 != null && mounted) {
         setState(() => _avatar = avatarProvider(b64));
         _showMessage('تم تحديث الصورة');
@@ -223,6 +228,21 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
 
     setState(() => _saving = true);
     try {
+      final accountStatus = await saveProfileAccount(
+        displayName: nameChanged ? name : null,
+        username: usernameChanged ? newUsername : null,
+      );
+      if (accountStatus == 429) {
+        _showMessage('لا يمكن التغيير الآن، انتظر فترة الانتظار');
+        return;
+      }
+      if (accountStatus == 409) {
+        _showMessage('اسم المستخدم مستخدم، اختر اسماً آخر');
+        return;
+      }
+      if (accountStatus != 200 && (nameChanged || usernameChanged)) {
+        throw Exception('تعذر حفظ الاسم على الخادم');
+      }
       if (usernameChanged) {
         // حجز الاسم الجديد أولاً
         final claimed = await claimUsername(_uid, newUsername);

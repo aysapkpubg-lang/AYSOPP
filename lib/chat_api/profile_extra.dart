@@ -40,3 +40,28 @@ Future<bool> saveProfileExtra({String? bio, Map<String, String>? links}) async {
     return false;
   }
 }
+
+/// Saves name, username and/or avatar on the server. Returns the HTTP status
+/// (200 ok, 429 cooldown, 409 username taken, 400 invalid).
+Future<int> saveProfileAccount({
+  String? displayName,
+  String? username,
+  String? avatar,
+}) async {
+  try {
+    final body = <String, dynamic>{};
+    if (displayName != null) body['display_name'] = displayName;
+    if (username != null) body['username'] = username;
+    if (avatar != null) body['avatar'] = avatar;
+    final res = await http
+        .patch(
+          Uri.parse('$chatApiBase/api/me/account'),
+          headers: await pmAuthHeaders(),
+          body: jsonEncode(body),
+        )
+        .timeout(const Duration(seconds: 15));
+    return res.statusCode;
+  } catch (_) {
+    return 0;
+  }
+}
