@@ -5,6 +5,7 @@ import 'package:firebase_auth/firebase_auth.dart';
 import 'message_flash.dart';
 import 'outbox_status.dart';
 import 'push.dart';
+import 'group_server_sync.dart';
 import 'streaks.dart';
 import 'package:firebase_database/firebase_database.dart';
 import '../data/local_store.dart';
@@ -1065,6 +1066,7 @@ class _GroupChatScreenState extends State<GroupChatScreen> {
         },
         'group_last_msg/${widget.groupId}/$_myUid': ServerValue.timestamp,
       }).timeout(const Duration(seconds: 15));
+      syncGroupMessageToServer(widget.groupId, id, item['text']?.toString() ?? '', item['replyTo']);
     } catch (e) {
       // فشل أو انقطع الاتصال أو الوضع البطيء: تبقى الرسالة بحالة فشل لإعادة المحاولة
       item['pendingState'] = 'failed';
