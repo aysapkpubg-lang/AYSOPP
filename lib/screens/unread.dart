@@ -8,6 +8,7 @@ import '../data/local_store.dart';
 import 'package:flutter/material.dart';
 
 import '../chat_api/server_auth.dart' show chatApiBase;
+import '../chat_api/chat_stream.dart';
 import 'pm_chat.dart' show pmAuthHeaders;
 
 /// مدة بقاء الرسائل والإشعارات والبلاغات والملاحظات قبل حذفها تلقائياً (71 ساعة من وقت الإرسال في الخادم)
@@ -68,6 +69,7 @@ class Unread {
   static final Map<String, int> _serverCounts = {};
   static Timer? _pollTimer;
   static bool _polling = false;
+  static StreamSubscription<String>? _sseSub;
 
   static void start(String uid) {
     if (_uid == uid) return;
@@ -77,6 +79,8 @@ class Unread {
     final db = FirebaseDatabase.instance;
 
     _pollTimer ??= Timer.periodic(const Duration(seconds: 10), (_) => _pollPrivate());
+    ChatStream.start();
+    _sseSub ??= ChatStream.events.listen((_) => _pollPrivate());
     _chatsSub = db.ref('user_chats/$uid').onSaved.listen((e) {
       final raw = e.snapshot.value;
       _sync('c', raw is Map ? raw.keys.map((k) => '$k').toSet() : <String>{});
@@ -146,6 +150,9 @@ class Unread {
     _markerRequested.clear();
     _pollTimer?.cancel();
     _pollTimer = null;
+    _sseSub?.cancel();
+    _sseSub = null;
+    ChatStream.stop();
     _privateIds = {};
     _serverCounts.clear();
     _uid = null;

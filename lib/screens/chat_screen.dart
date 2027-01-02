@@ -22,6 +22,7 @@ import 'jump_to_bottom.dart';
 import 'bans.dart';
 import 'reports.dart';
 import 'social_actions.dart';
+import '../chat_api/chat_stream.dart';
 import 'chat_server_sync.dart';
 import 'verified_bubble.dart';
 import 'premium_send_effect.dart';
@@ -81,6 +82,7 @@ class _ChatScreenState extends State<ChatScreen> {
   static const Duration _messageLifetime = Duration(hours: 71);
 
   StreamSubscription<List<Map<String, dynamic>>>? _msgSub;
+  StreamSubscription<String>? _sseSub;
   int _msgLimit = 100;
   bool _loadingOlder = false;
   bool _noMoreOlder = false;
@@ -455,7 +457,14 @@ class _ChatScreenState extends State<ChatScreen> {
   }
 
   void _subscribeMessages() {
-    _msgSub = pmPoll(_fetchServerMessages).listen((rows) {
+    // عند وصول رسالة جديدة لهذه الدردشة يُسحب الجديد فوراً
+    _sseSub = ChatStream.events.where((id) => id == _chatId).listen((_) {
+      _fetchServerMessages().then(_applyServerRows).catchError((_) {});
+    });
+    _msgSub = pmPoll(_fetchServerMessages).listen(_applyServerRows);
+  }
+
+  void _applyServerRows(List<Map<String, dynamic>> rows) {
       _loadingOlder = false;
       final list = rows.map((m) => <String, dynamic>{
             'id': m['id'],
@@ -476,7 +485,6 @@ class _ChatScreenState extends State<ChatScreen> {
       _incomingSounds.check(list, _myUid);
       _render();
       _cacheMessages(list);
-    });
   }
 
   // هل المعروض حالياً من قاعدة البيانات المحلية؟
@@ -524,6 +532,7 @@ class _ChatScreenState extends State<ChatScreen> {
     _loadingOlder = true;
     _msgLimit += 100;
     _msgSub?.cancel();
+    _sseSub?.cancel();
     _subscribeMessages();
   }
 
@@ -537,6 +546,7 @@ class _ChatScreenState extends State<ChatScreen> {
   @override
   void dispose() {
     _msgSub?.cancel();
+    _sseSub?.cancel();
     _listCtl?.removeListener(_onListScroll);
     _clearedSub?.cancel();
     _reactSub?.cancel();
