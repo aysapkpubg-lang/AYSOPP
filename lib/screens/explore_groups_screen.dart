@@ -1,3 +1,4 @@
+import '../chat_api/groups_api.dart';
 import 'dart:async';
 
 import 'package:firebase_auth/firebase_auth.dart';
@@ -54,7 +55,7 @@ class _ExploreGroupsScreenState extends State<ExploreGroupsScreen> {
   final String _myUid = FirebaseAuth.instance.currentUser!.uid;
 
   StreamSubscription<DatabaseEvent>? _publicSub;
-  StreamSubscription<DatabaseEvent>? _joinedSub;
+  StreamSubscription<dynamic>? _joinedSub;
   List<PublicGroup> _groups = [];
   Set<String> _joined = {};
   bool _loaded = false;
@@ -81,10 +82,15 @@ class _ExploreGroupsScreenState extends State<ExploreGroupsScreen> {
     }, onError: (_) {
       if (mounted) setState(() => _failed = true);
     });
-    _joinedSub = _db.ref('user_groups/$_myUid').onSaved.listen((e) {
-      if (!mounted) return;
-      setState(() => _joined = _asMap(e.snapshot.value).keys.toSet());
-    }, onError: (_) {});
+    _loadJoinedFromServer();
+    _joinedSub = Stream.periodic(const Duration(seconds: 10))
+        .listen((_) => _loadJoinedFromServer());
+  }
+
+  Future<void> _loadJoinedFromServer() async {
+    final ids = await fetchMyServerGroupIds();
+    if (!mounted || ids == null) return;
+    setState(() => _joined = ids.toSet());
   }
 
   @override

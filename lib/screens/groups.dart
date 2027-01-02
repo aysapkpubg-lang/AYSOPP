@@ -474,6 +474,7 @@ Future<bool> showGroupEditor(BuildContext context,
       });
       syncGroupToServer(ref.key!, name, desc, _myUid);
     } else {
+      syncGroupToServer(existing.id, name, desc, existing.ownerUid);
       await db.ref().update({
         'groups/${existing.id}/name': name,
         'groups/${existing.id}/description': desc,
