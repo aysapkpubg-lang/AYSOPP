@@ -1,3 +1,5 @@
+import '../../chat_api/chat_list.dart';
+import '../../chat_api/chat_stream.dart';
 import 'dart:async';
 
 import 'package:firebase_auth/firebase_auth.dart';
@@ -65,11 +67,7 @@ class HomeCubit extends Cubit<HomeState> {
         (v) => _set(state.copyWith(chatPins: _ids(v))));
     _watch('user_groups/$myUid',
         (v) => _set(state.copyWith(myGroups: _ids(v))));
-    _watch('user_chats/$myUid', (v) {
-      final chats = _entries(v);
-      _set(state.copyWith(chats: chats));
-      AppDatabase.instance.saveHomeChats(myUid, chats).catchError((_) {});
-    });
+    _startServerChats();
     _loadCachedChats();
     // حذف الرسائل المنتهية عند فتح التطبيق
     MessageCleanup.run();
@@ -116,6 +114,27 @@ class HomeCubit extends Cubit<HomeState> {
     entries.sort((a, b) => ((b.value['updatedAt'] ?? 0) as int)
         .compareTo((a.value['updatedAt'] ?? 0) as int));
     return entries;
+  }
+
+  // قائمة المحادثات من الخادم: عند البدء، وعند وصول رسالة، وكل 20 ثانية احتياطاً
+  void _startServerChats() {
+    _refreshChats();
+    _subs.add(ChatStream.events.listen((_) => _refreshChats()));
+    _subs.add(Stream.periodic(const Duration(seconds: 20))
+        .listen((_) => _refreshChats()));
+  }
+
+  Future<void> _refreshChats() async {
+    final rows = await fetchServerChats();
+    if (rows == null || isClosed) return;
+    final chats = rows
+        .map((r) => MapEntry('${r['chatId']}', <String, dynamic>{
+              'with': r['otherUid'],
+              'updatedAt': r['lastTime'] ?? 0,
+            }))
+        .toList();
+    _set(state.copyWith(chats: chats));
+    AppDatabase.instance.saveHomeChats(myUid, chats).catchError((_) {});
   }
 
   void _set(HomeState next) {

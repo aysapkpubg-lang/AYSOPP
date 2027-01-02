@@ -1,0 +1,22 @@
+import 'dart:convert';
+
+import 'package:http/http.dart' as http;
+
+import '../screens/pm_chat.dart' show pmAuthHeaders;
+import 'server_auth.dart' show chatApiBase;
+
+/// Returns my chats from the server, or null if the request failed.
+Future<List<Map<String, dynamic>>?> fetchServerChats() async {
+  try {
+    final res = await http
+        .get(
+          Uri.parse('$chatApiBase/api/chats'),
+          headers: await pmAuthHeaders(),
+        )
+        .timeout(const Duration(seconds: 15));
+    if (res.statusCode != 200) return null;
+    return (jsonDecode(res.body) as List).cast<Map<String, dynamic>>();
+  } catch (_) {
+    return null;
+  }
+}
