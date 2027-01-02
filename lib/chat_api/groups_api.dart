@@ -315,3 +315,17 @@ Future<List<Map<String, dynamic>>?> fetchPublicGroupsOnServer() async {
     return null;
   }
 }
+
+/// يطلب من الخادم رقم الجروب (يولّده إن لم يكن موجوداً) للمالك والمشرفين فقط
+Future<String?> ensureGroupCodeOnServer(String gid) async {
+  try {
+    final res = await http
+        .post(Uri.parse('$chatApiBase/api/group/$gid/ensure-code'), headers: await pmAuthHeaders())
+        .timeout(const Duration(seconds: 15));
+    if (res.statusCode != 200) return null;
+    final code = jsonDecode(res.body)['code'];
+    return code is String && code.isNotEmpty ? code : null;
+  } catch (_) {
+    return null;
+  }
+}

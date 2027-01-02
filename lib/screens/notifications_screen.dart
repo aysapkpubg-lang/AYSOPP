@@ -496,11 +496,6 @@ class _NoticeCard extends StatelessWidget {
                   ],
                   const SizedBox(height: 4),
                   linkifiedText(n.text, style: const TextStyle(fontSize: 14)),
-                  const SizedBox(height: 6),
-                  Text(
-                    MessageCleanup.remainingText(n.time, ServerClock.now()),
-                    style: const TextStyle(fontSize: 11, color: Colors.white54),
-                  ),
                 ],
               ),
             ),

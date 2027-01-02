@@ -91,16 +91,14 @@ String generateGroupCode() {
 Future<void> ensureGroupCode(String gid) async {
   final db = FirebaseDatabase.instance;
   try {
-    final ref = db.ref('groups/$gid/code');
-    await ref.runTransaction((current) => current == null
-        ? Transaction.success(generateGroupCode())
-        : Transaction.abort());
-    final code = (await ref.get()).value;
-    if (code is String) {
-      final index = db.ref('group_codes/$code');
-      if (!(await index.get()).exists) await index.set(gid);
-      setGroupCodeOnServer(gid, code);
-    }
+    // رقم قديم في Firebase يُسلَّم للخادم أولاً، والخادم يحتفظ بالأول فقط
+    final old = (await db.ref('groups/$gid/code').get()).value;
+    if (old is String && old.isNotEmpty) await setGroupCodeOnServer(gid, old);
+    // الخادم يولّد الرقم إن لم يكن موجوداً ويعيده
+    final code = await ensureGroupCodeOnServer(gid);
+    if (code == null) return;
+    final index = db.ref('group_codes/$code');
+    if (!(await index.get()).exists) await index.set(gid);
   } catch (_) {}
 }
 

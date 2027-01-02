@@ -82,7 +82,6 @@ class _ChatScreenState extends State<ChatScreen> {
   bool _otherTyping = false;
 
   // مدة بقاء الرسالة قبل حذفها تلقائياً
-  static const Duration _messageLifetime = Duration(hours: 71);
 
   StreamSubscription<List<Map<String, dynamic>>>? _msgSub;
   StreamSubscription<String>? _sseSub;
@@ -104,17 +103,6 @@ class _ChatScreenState extends State<ChatScreen> {
     return false; // الرسائل دائمة
   }
 
-  // نص الوقت المتبقي على حذف الرسالة
-  String _remainingText(Map<String, dynamic> m) {
-    final t = m['time'];
-    if (t is! int) return '';
-    // لا يتجاوز الباقي 71 ساعة حتى لو اختلفت الساعات قليلاً
-    final elapsed = (_nowMs - t).clamp(0, _messageLifetime.inMilliseconds);
-    final remaining = _messageLifetime.inMilliseconds - elapsed;
-    if (remaining <= 0) return 'محفوظة على جهازك';
-    final hours = (remaining / Duration.millisecondsPerHour).ceil();
-    return '$hours س';
-  }
 
   // حذف الرسائل المنتهية من قاعدة البيانات وإخفاؤها من الشاشة
   void _purgeExpired() {
@@ -1807,14 +1795,6 @@ class _ChatScreenState extends State<ChatScreen> {
                               savedStarIcon,
                               const SizedBox(width: 4),
                             ],
-                            const Icon(Icons.timer_outlined,
-                                size: 11, color: Colors.grey),
-                            const SizedBox(width: 3),
-                            Text(
-                              _remainingText(m),
-                              style: const TextStyle(
-                                  fontSize: 10, color: Colors.grey),
-                            ),
                           ],
                         ),
                       ),

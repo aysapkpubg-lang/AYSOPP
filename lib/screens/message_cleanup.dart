@@ -11,16 +11,6 @@ class MessageCleanup {
   // الرسائل دائمة: لا تنتهي صلاحيتها
   static bool isExpired(Object? time, int nowMs) => false;
 
-  /// نص الوقت المتبقي على حذف الرسالة
-  static String remainingText(Object? time, int nowMs) {
-    if (time is! int) return '';
-    final elapsed = (nowMs - time).clamp(0, lifetime.inMilliseconds);
-    final remaining = lifetime.inMilliseconds - elapsed;
-    if (remaining <= 0) return 'تُحذف الآن';
-    final hours = (remaining / Duration.millisecondsPerHour).ceil();
-    return 'تُحذف خلال $hours ساعة';
-  }
-
   /// وقت إرسال الرسالة بنظام 12 ساعة مع الدقائق، مثل 3:05 م.
   /// وبعد مرور 24 ساعة يظهر بدله: منذ يوم / منذ يومين / منذ 3 أيام
   static String sentTime(Object? time, [int? nowMs]) {
@@ -72,10 +62,8 @@ class MessageCleanup {
 
   /// حذف الرسائل المنتهية من جروب واحد
   static Future<void> purgeGroup(String gid) async {
-    await _purge(
-      FirebaseDatabase.instance.ref('group_messages/$gid'),
-      await _cutoff(),
-    );
+    // الرسائل دائمة: لا حذف بالوقت، والحد بعدد الرسائل يتم على الخادم
+    return;
   }
 
   /// عقدة فيها time في كل عنصر: يُحذف المنتهي فقط

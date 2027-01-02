@@ -7,6 +7,7 @@ import 'package:flutter/material.dart';
 import 'groups.dart' show GroupAvatar;
 import 'chat_server_sync.dart';
 import '../chat_api/blocks_api.dart';
+import '../chat_api/group_messages_api.dart';
 
 /// الحد الأقصى للتثبيت الشخصي (جروبات ودردشات معاً)
 const int kMaxPersonalPins = 5;
@@ -207,15 +208,22 @@ Future<void> forwardMessage(BuildContext context, String text,
   if (chosen == null) return;
 
   try {
-    final path = chosen.isGroup
-        ? 'group_messages/${chosen.id}'
-        : 'chats/${chosen.id}/messages';
-    await db.ref(path).push().set({
-      'sender': me,
-      'text': text,
-      'time': ServerValue.timestamp,
-      'forwarded': true,
-    });
+    if (chosen.isGroup) {
+      // الجروب يُرسل إلى الخادم الخاص (بلا علامة «مُعاد توجيهها» حتى تُضاف للخادم)
+      final ok = await sendGroupMessageOnServer(
+        chosen.id,
+        '${DateTime.now().microsecondsSinceEpoch}${me.substring(0, 6)}',
+        text,
+      );
+      if (!ok) throw Exception('تعذر الإرسال إلى الجروب');
+    } else {
+      await db.ref('chats/${chosen.id}/messages').push().set({
+        'sender': me,
+        'text': text,
+        'time': ServerValue.timestamp,
+        'forwarded': true,
+      });
+    }
     if (context.mounted) {
       ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(content: Text('تم التوجيه إلى ${chosen.name}')));

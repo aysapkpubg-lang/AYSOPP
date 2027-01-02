@@ -35,6 +35,12 @@ class ChatStream {
   static final StreamController<Map<String, dynamic>> _savedCtrl =
       StreamController<Map<String, dynamic>>.broadcast();
   static Stream<Map<String, dynamic>> get savedEvents => _savedCtrl.stream;
+  static final StreamController<Map<String, dynamic>> _groupCtrl =
+      StreamController<Map<String, dynamic>>.broadcast();
+  static Stream<Map<String, dynamic>> get groupEvents => _groupCtrl.stream;
+  static final StreamController<Map<String, dynamic>> _groupTypingCtrl =
+      StreamController<Map<String, dynamic>>.broadcast();
+  static Stream<Map<String, dynamic>> get groupTypingEvents => _groupTypingCtrl.stream;
   static bool _running = false;
 
   static void start() {
@@ -89,6 +95,12 @@ class ChatStream {
               } else if (event == 'streak') {
                 final data = jsonDecode(line.substring(5).trim());
                 if (data is Map) _streakCtrl.add(Map<String, dynamic>.from(data));
+              } else if (event == 'group_typing') {
+                final data = jsonDecode(line.substring(5).trim());
+                if (data is Map) _groupTypingCtrl.add(Map<String, dynamic>.from(data));
+              } else if (event == 'group') {
+                final data = jsonDecode(line.substring(5).trim());
+                if (data is Map) _groupCtrl.add(Map<String, dynamic>.from(data));
               } else if (event == 'saved') {
                 final data = jsonDecode(line.substring(5).trim());
                 if (data is Map) _savedCtrl.add(Map<String, dynamic>.from(data));

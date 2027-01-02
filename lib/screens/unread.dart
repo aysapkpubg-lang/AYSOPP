@@ -67,6 +67,10 @@ class Unread {
   // عدّاد الدردشات العادية يأتي من الخادم، ويُحدَّث كل 10 ثوانٍ
   static Set<String> _privateIds = {};
   static final Map<String, int> _serverCounts = {};
+  // عدّاد الجروبات من الخادم، ويُحدَّث كل 10 ثوانٍ وعند حدث group
+  static final Map<String, int> _groupCounts = {};
+  static bool _groupPolling = false;
+  static StreamSubscription<Map<String, dynamic>>? _groupEvSub;
   static Timer? _pollTimer;
   static bool _polling = false;
   static StreamSubscription<String>? _sseSub;
@@ -78,7 +82,11 @@ class Unread {
     ServerClock.start();
     final db = FirebaseDatabase.instance;
 
-    _pollTimer ??= Timer.periodic(const Duration(seconds: 10), (_) => _loadPrivateList());
+    _pollTimer ??= Timer.periodic(const Duration(seconds: 10), (_) {
+      _loadPrivateList();
+      _pollGroups();
+    });
+    _groupEvSub ??= ChatStream.groupEvents.listen((_) => _pollGroups());
     ChatStream.start();
     _sseSub ??= ChatStream.events.listen((_) => _loadPrivateList());
     // قائمة الدردشات الخاصة وعلاماتها من الخادم
@@ -89,22 +97,10 @@ class Unread {
       _groupIds =
           raw is Map ? raw.keys.map((k) => '$k').toSet() : <String>{};
       _sync('g', _groupIds);
-      _initMarkers();
     }, onError: (_) {});
 
-    // وقت آخر قراءة لكل جروب
-    _readsSub = db.ref('group_reads/$uid').onSaved.listen((e) {
-      final raw = e.snapshot.value;
-      _reads = raw is Map
-          ? {
-              for (final en in raw.entries)
-                '${en.key}': en.value is int ? en.value as int : 0,
-            }
-          : <String, int>{};
-      _readsLoaded = true;
-      _initMarkers();
-      _publish();
-    }, onError: (_) {});
+    // أوقات القراءة محفوظة على الخادم، ولا حاجة لعلامات Firebase
+    _readsLoaded = true;
   }
 
   static void stop() {
@@ -127,6 +123,9 @@ class Unread {
     _pollTimer = null;
     _sseSub?.cancel();
     _sseSub = null;
+    _groupEvSub?.cancel();
+    _groupEvSub = null;
+    _groupCounts.clear();
     ChatStream.stop();
     _privateIds = {};
     _serverCounts.clear();
@@ -135,24 +134,15 @@ class Unread {
     total.value = 0;
   }
 
-  // جروب ليس له وقت قراءة بعد: نبدأ العدّ من الآن حتى لا تظهر الرسائل القديمة كلها كغير مقروءة
-  static void _initMarkers() {
-    final uid = _uid;
-    if (uid == null || !_readsLoaded) return;
-    for (final gid in _groupIds) {
-      if (_reads.containsKey(gid) || !_markerRequested.add(gid)) continue;
-      markGroupRead(gid);
-    }
-  }
-
   /// تعليم الجروب كمقروء الآن
   static void markGroupRead(String gid) {
     final uid = _uid;
     if (uid == null) return;
-    FirebaseDatabase.instance
-        .ref('group_reads/$uid/$gid')
-        .set(ServerValue.timestamp)
-        .catchError((_) {});
+    pmAuthHeaders()
+        .then((headers) => http
+            .post(Uri.parse('$chatApiBase/api/group/$gid/read'), headers: headers)
+            .timeout(const Duration(seconds: 15)))
+        .catchError((_) => http.Response('', 0));
   }
 
   /// يجلب قائمة دردشاتي الخاصة وعلامة "غير مقروء" من الخادم، ثم يحدّث العدّادات
@@ -182,6 +172,12 @@ class Unread {
       _pollPrivate();
       return;
     }
+    if (kind == 'g') {
+      // الجروبات تُعدّ من الخادم، فلا اشتراك Firebase للرسائل
+      _groupCounts.removeWhere((k, _) => !ids.contains(k));
+      _pollGroups();
+      return;
+    }
     final prefix = '$kind:';
     for (final k
         in _msgSubs.keys.where((k) => k.startsWith(prefix)).toList()) {
@@ -195,9 +191,7 @@ class Unread {
     for (final id in ids) {
       final key = '$prefix$id';
       if (_msgSubs.containsKey(key)) continue;
-      final ref = kind == 'c'
-          ? db.ref('chats/$id/messages')
-          : db.ref('group_messages/$id');
+      final ref = db.ref('chats/$id/messages');
       _msgSubs[key] = ref
           .orderByChild('time')
           .limitToLast(100)
@@ -233,6 +227,34 @@ class Unread {
       _groupTimes[key] = times;
     }
     _publish();
+  }
+
+  /// يجلب عدد غير المقروءة لكل جروب من الخادم، منذ آخر قراءة أو منذ 71 ساعة أيهما أحدث
+  static Future<void> _pollGroups() async {
+    final uid = _uid;
+    if (uid == null || _groupPolling) return;
+    _groupPolling = true;
+    try {
+      final headers = await pmAuthHeaders();
+      final floor = ServerClock.now() - kNoticeLifetime.inMilliseconds;
+      for (final gid in _groupIds.toList()) {
+        // الخادم يحترم وقت القراءة المحفوظ عنده، ونرسل حد الـ71 ساعة فقط
+        final since = floor;
+        try {
+          final res = await http
+              .get(Uri.parse('$chatApiBase/api/group/$gid/unread?since=$since'),
+                  headers: headers)
+              .timeout(const Duration(seconds: 15));
+          if (res.statusCode == 200) {
+            final body = jsonDecode(res.body) as Map<String, dynamic>;
+            _groupCounts[gid] = (body['unread'] as num?)?.toInt() ?? 0;
+          }
+        } catch (_) {}
+      }
+      _publish();
+    } catch (_) {} finally {
+      _groupPolling = false;
+    }
   }
 
   /// يجلب عدد غير المقروءة لكل دردشة عادية من الخادم، والخادم يحترم وقت المسح والعلامة
@@ -279,17 +301,12 @@ class Unread {
       out[key] = 1;
       sum += 1;
     }
-    if (_readsLoaded) {
-      _groupTimes.forEach((k, times) {
-        final readTs = _reads[k.substring(2)];
-        if (readTs == null) return;
-        final n = times.where((t) => t > readTs).length;
-        if (n > 0) {
-          out[k] = n;
-          sum += n;
-        }
-      });
-    }
+    _groupCounts.forEach((gid, n) {
+      if (n > 0) {
+        out['g:$gid'] = n;
+        sum += n;
+      }
+    });
     counts.value = out;
     total.value = sum;
   }
