@@ -1,8 +1,14 @@
 import 'dart:async';
+import 'dart:convert';
+
+import 'package:http/http.dart' as http;
 
 import 'package:firebase_database/firebase_database.dart';
 import '../data/local_store.dart';
 import 'package:flutter/material.dart';
+
+import '../chat_api/server_auth.dart' show chatApiBase;
+import 'pm_chat.dart' show pmAuthHeaders;
 
 /// مدة بقاء الرسائل والإشعارات والبلاغات والملاحظات قبل حذفها تلقائياً (71 ساعة من وقت الإرسال في الخادم)
 const Duration kNoticeLifetime = Duration(hours: 71);
@@ -57,6 +63,11 @@ class Unread {
   static Set<String> _groupIds = {};
   static bool _readsLoaded = false;
   static final Set<String> _markerRequested = {};
+  // عدّاد الدردشات العادية يأتي من الخادم، ويُحدَّث كل 10 ثوانٍ
+  static Set<String> _privateIds = {};
+  static final Map<String, int> _serverCounts = {};
+  static Timer? _pollTimer;
+  static bool _polling = false;
 
   static void start(String uid) {
     if (_uid == uid) return;
@@ -65,6 +76,7 @@ class Unread {
     ServerClock.start();
     final db = FirebaseDatabase.instance;
 
+    _pollTimer ??= Timer.periodic(const Duration(seconds: 10), (_) => _pollPrivate());
     _chatsSub = db.ref('user_chats/$uid').onSaved.listen((e) {
       final raw = e.snapshot.value;
       _sync('c', raw is Map ? raw.keys.map((k) => '$k').toSet() : <String>{});
@@ -132,6 +144,10 @@ class Unread {
     _groupIds = {};
     _readsLoaded = false;
     _markerRequested.clear();
+    _pollTimer?.cancel();
+    _pollTimer = null;
+    _privateIds = {};
+    _serverCounts.clear();
     _uid = null;
     counts.value = const {};
     total.value = 0;
@@ -160,6 +176,13 @@ class Unread {
   static void _sync(String kind, Set<String> ids) {
     final uid = _uid;
     if (uid == null) return;
+    if (kind == 'c') {
+      _privateIds = ids;
+      _serverCounts.removeWhere((k, _) => !ids.contains(k));
+      _publish();
+      _pollPrivate();
+      return;
+    }
     final prefix = '$kind:';
     for (final k
         in _msgSubs.keys.where((k) => k.startsWith(prefix)).toList()) {
@@ -213,15 +236,40 @@ class Unread {
     _publish();
   }
 
+  /// يجلب عدد غير المقروءة لكل دردشة عادية من الخادم، والخادم يحترم وقت المسح والعلامة
+  static Future<void> _pollPrivate() async {
+    final uid = _uid;
+    if (uid == null || _polling) return;
+    _polling = true;
+    try {
+      final headers = await pmAuthHeaders();
+      final since = ServerClock.now() - kNoticeLifetime.inMilliseconds;
+      for (final id in _privateIds.toList()) {
+        final other = id.split('_').firstWhere((p) => p != uid, orElse: () => '');
+        if (other.isEmpty) continue;
+        try {
+          final res = await http
+              .get(Uri.parse('$chatApiBase/api/chat/$other/unread?since=$since'), headers: headers)
+              .timeout(const Duration(seconds: 15));
+          if (res.statusCode == 200) {
+            final body = jsonDecode(res.body) as Map<String, dynamic>;
+            _serverCounts[id] = (body['unread'] as num?)?.toInt() ?? 0;
+          }
+        } catch (_) {}
+      }
+      _publish();
+    } catch (_) {} finally {
+      _polling = false;
+    }
+  }
+
   static void _publish() {
     final out = <String, int>{};
     var sum = 0;
-    _privateTimes.forEach((k, times) {
-      // الرسائل الأقدم من مسح السجل عندي لا تُحسب
-      final cut = _cleared[k.substring(2)] ?? 0;
-      final n = times.where((t) => t > cut).length;
+    // الدردشات العادية: العدد من الخادم
+    _serverCounts.forEach((id, n) {
       if (n > 0) {
-        out[k] = n;
+        out['c:$id'] = n;
         sum += n;
       }
     });
