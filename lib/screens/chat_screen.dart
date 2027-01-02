@@ -1,3 +1,4 @@
+import '../chat_api/chat_drafts.dart';
 import 'dart:async';
 import 'dart:convert';
 import 'dart:math' as math;
@@ -554,6 +555,7 @@ class _ChatScreenState extends State<ChatScreen> {
     if (_draftTimer?.isActive ?? false) {
       _draftTimer!.cancel();
       saveDraft(_myUid, _chatId, _controller.text);
+      saveServerChatDraft(_chatId, _controller.text);
     }
     _draftSub?.cancel();
     _blockSub?.cancel();
@@ -750,6 +752,7 @@ class _ChatScreenState extends State<ChatScreen> {
     _draftTimer?.cancel();
     _draftTimer = Timer(const Duration(milliseconds: 800), () {
       saveDraft(_myUid, _chatId, _controller.text);
+      saveServerChatDraft(_chatId, _controller.text);
     });
   }
 
@@ -795,6 +798,7 @@ class _ChatScreenState extends State<ChatScreen> {
       // أُرسلت الرسالة، فالمسودة لم تعد لازمة
       _draftTimer?.cancel();
       saveDraft(_myUid, _chatId, '');
+      saveServerChatDraft(_chatId, '');
     }
     setState(() => _replyTo = null);
 

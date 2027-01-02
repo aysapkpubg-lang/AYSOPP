@@ -1,3 +1,4 @@
+import '../../chat_api/chat_drafts.dart';
 import '../../chat_api/chat_prefs.dart';
 import '../../chat_api/chat_list.dart';
 import '../../chat_api/chat_stream.dart';
@@ -32,7 +33,7 @@ class HomeCubit extends Cubit<HomeState> {
   void _start() {
     UpdateService.check().then((info) => _set(state.copyWith(update: info)));
     _subs.add(draftsRefFor(myUid).onValue.listen(
-          (e) => _set(state.copyWith(drafts: draftsFrom(e.snapshot.value))),
+          (e) => _setFirebaseDrafts(draftsFrom(e.snapshot.value)),
           onError: (_) {},
         ));
     _subs.add(watchIncomingRequests().listen(
@@ -117,6 +118,7 @@ class HomeCubit extends Cubit<HomeState> {
 
   Future<void> _refreshChats() async {
     _refreshPrefs();
+    _refreshServerDrafts();
     final rows = await fetchServerChats();
     if (rows == null || isClosed) return;
     final chats = rows
@@ -160,6 +162,22 @@ class HomeCubit extends Cubit<HomeState> {
     }
     pinned.sort();
     _set(state.copyWith(archivedIds: archived, chatPins: pinned));
+  }
+
+  // المسودات: الجروبات من Firebase، والدردشات الخاصة من الخادم
+  Map<String, String> _fbDrafts = {};
+  Map<String, String> _srvDrafts = {};
+
+  void _setFirebaseDrafts(Map<String, String> d) {
+    _fbDrafts = d;
+    _set(state.copyWith(drafts: {..._fbDrafts, ..._srvDrafts}));
+  }
+
+  Future<void> _refreshServerDrafts() async {
+    final d = await fetchServerChatDrafts();
+    if (d == null || isClosed) return;
+    _srvDrafts = d;
+    _set(state.copyWith(drafts: {..._fbDrafts, ..._srvDrafts}));
   }
 
   void _set(HomeState next) {
