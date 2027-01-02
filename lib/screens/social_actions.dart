@@ -1,3 +1,4 @@
+import '../chat_api/chat_prefs.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_database/firebase_database.dart';
 import 'package:flutter/material.dart';
@@ -39,6 +40,7 @@ Future<String?> setPersonalPin({
   final ref = FirebaseDatabase.instance.ref('$node/${currentUid()}/$id');
   if (!pin) {
     await ref.remove();
+    if (isChat) _mirrorPin(id, false);
     return null;
   }
   final count = await countPersonalPins();
@@ -46,7 +48,13 @@ Future<String?> setPersonalPin({
     return 'وصلت للحد الأقصى ($kMaxPersonalPins) من التثبيتات. ألغِ تثبيت شيء لتثبيت غيره';
   }
   await ref.set(true);
+  if (isChat) _mirrorPin(id, true);
   return null;
+}
+
+void _mirrorPin(String chatId, bool pinned) {
+  final other = otherUidOfChat(chatId);
+  if (other != null) saveChatPref(other, pinned: pinned);
 }
 
 /// حظر مستخدم أو إلغاء حظره.
@@ -223,6 +231,10 @@ Future<void> setChatPref(String chatId, {bool? muted, bool? archived}) {
     if (muted != null) 'muted': muted,
     if (archived != null) 'archived': archived,
   };
+  final otherPref = otherUidOfChat(chatId);
+  if (otherPref != null) {
+    saveChatPref(otherPref, archived: archived, muted: muted);
+  }
   return ref.update(updates);
 }
 

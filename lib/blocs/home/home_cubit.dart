@@ -1,3 +1,4 @@
+import '../../chat_api/chat_prefs.dart';
 import '../../chat_api/chat_list.dart';
 import '../../chat_api/chat_stream.dart';
 import 'dart:async';
@@ -34,15 +35,6 @@ class HomeCubit extends Cubit<HomeState> {
           (e) => _set(state.copyWith(drafts: draftsFrom(e.snapshot.value))),
           onError: (_) {},
         ));
-    _watch('user_chat_prefs/$myUid', (v) {
-      final ids = <String>{};
-      if (v is Map) {
-        v.forEach((k, val) {
-          if (val is Map && val['archived'] == true) ids.add('$k');
-        });
-      }
-      _set(state.copyWith(archivedIds: ids));
-    });
     _subs.add(watchIncomingRequests().listen(
           (list) => _set(state.copyWith(
               requestFrom: list.map((r) => '${r['senderUid']}').toSet())),
@@ -63,8 +55,6 @@ class HomeCubit extends Cubit<HomeState> {
     _watch('pinned_groups',
         (v) => _set(state.copyWith(adminPinned: _ids(v))));
     _watch('user_pins/$myUid', (v) => _set(state.copyWith(myPins: _ids(v))));
-    _watch('user_chat_pins/$myUid',
-        (v) => _set(state.copyWith(chatPins: _ids(v))));
     _watch('user_groups/$myUid',
         (v) => _set(state.copyWith(myGroups: _ids(v))));
     _startServerChats();
@@ -125,6 +115,7 @@ class HomeCubit extends Cubit<HomeState> {
   }
 
   Future<void> _refreshChats() async {
+    _refreshPrefs();
     final rows = await fetchServerChats();
     if (rows == null || isClosed) return;
     final chats = rows
@@ -135,6 +126,21 @@ class HomeCubit extends Cubit<HomeState> {
         .toList();
     _set(state.copyWith(chats: chats));
     AppDatabase.instance.saveHomeChats(myUid, chats).catchError((_) {});
+  }
+
+  // الأرشيف والتثبيت من الخادم
+  Future<void> _refreshPrefs() async {
+    final rows = await fetchChatPrefs();
+    if (rows == null || isClosed) return;
+    final archived = <String>{};
+    final pinned = <String>[];
+    for (final r in rows) {
+      final id = '${r['chatId']}';
+      if (r['archived'] == true) archived.add(id);
+      if (r['pinned'] == true) pinned.add(id);
+    }
+    pinned.sort();
+    _set(state.copyWith(archivedIds: archived, chatPins: pinned));
   }
 
   void _set(HomeState next) {
