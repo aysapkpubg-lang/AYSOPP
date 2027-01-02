@@ -33,6 +33,10 @@ class CompleteProfileCubit extends Cubit<CompleteProfileState> {
     _set(state.copyWith(loading: true));
     try {
       final token = await user.getIdToken();
+      if (token == null) {
+        _notify('تعذر التحقق من الحساب، حاول مرة أخرى');
+        return;
+      }
       final base = username.trim().toLowerCase();
       var candidate = base;
       var result = await _post(token, name, candidate);
