@@ -2,6 +2,7 @@ import 'package:firebase_core/firebase_core.dart';
 import 'package:firebase_database/firebase_database.dart';
 import '../data/local_store.dart';
 import 'package:flutter/material.dart';
+import '../chat_api/groups_api.dart';
 import 'groups.dart';
 import 'profile_widgets.dart';
 import 'user_profile_screen.dart';
@@ -9,47 +10,55 @@ import 'user_widgets.dart';
 import 'verified_badge.dart';
 
 /// طلبات الانضمام لجروب خاص: يراها المالك والمشرفون فقط
-class JoinRequestsScreen extends StatelessWidget {
+class JoinRequestsScreen extends StatefulWidget {
   final String groupId;
-
   const JoinRequestsScreen({super.key, required this.groupId});
 
   @override
+  State<JoinRequestsScreen> createState() => _JoinRequestsScreenState();
+}
+
+class _JoinRequestsScreenState extends State<JoinRequestsScreen> {
+  late Future<List<Map<String, dynamic>>?> _future = fetchJoinRequestsOnServer(widget.groupId);
+
+  void _reload() {
+    setState(() => _future = fetchJoinRequestsOnServer(widget.groupId));
+  }
+
+  @override
   Widget build(BuildContext context) {
-    final ref = FirebaseDatabase.instance.ref('join_requests/$groupId');
     return Directionality(
       textDirection: TextDirection.rtl,
       child: Scaffold(
         appBar: AppBar(title: const Text('طلبات الانضمام')),
-        body: StreamBuilder<DatabaseEvent>(
-          stream: ref.onSaved,
+        body: FutureBuilder<List<Map<String, dynamic>>?>(
+          future: _future,
           builder: (context, snap) {
-            if (!snap.hasData) {
+            if (snap.connectionState != ConnectionState.done) {
               return const Center(child: CircularProgressIndicator());
             }
-            final raw = snap.data!.snapshot.value;
-            final requests = <MapEntry<String, int>>[];
-            if (raw is Map) {
-              for (final e in raw.entries) {
-                final v = e.value is Map ? e.value as Map : const {};
-                final t = v['requestedAt'];
-                requests.add(MapEntry(e.key as String, t is int ? t : 0));
-              }
+            final rows = snap.data;
+            if (rows == null) {
+              return Center(
+                child: TextButton(onPressed: _reload, child: const Text('تعذر التحميل، أعد المحاولة')),
+              );
             }
-            // الأحدث أولاً
-            requests.sort((a, b) => b.value.compareTo(a.value));
-
+            final requests = rows.map((r) {
+              final created = DateTime.tryParse('${r['created_at']}');
+              return MapEntry(r['user_uid'] as String, created?.millisecondsSinceEpoch ?? 0);
+            }).toList();
+            requests.sort((x, y) => y.value.compareTo(x.value));
             if (requests.isEmpty) return const _EmptyRequests();
-
             return ListView.separated(
               padding: const EdgeInsets.fromLTRB(16, 12, 16, 24),
               itemCount: requests.length,
               separatorBuilder: (_, __) => const SizedBox(height: 12),
               itemBuilder: (context, i) => _RequestCard(
                 key: ValueKey(requests[i].key),
-                groupId: groupId,
+                groupId: widget.groupId,
                 uid: requests[i].key,
                 requestedAt: requests[i].value,
+                onChanged: _reload,
               ),
             );
           },
@@ -63,12 +72,14 @@ class _RequestCard extends StatelessWidget {
   final String groupId;
   final String uid;
   final int requestedAt;
+  final VoidCallback onChanged;
 
   const _RequestCard({
     super.key,
     required this.groupId,
     required this.uid,
     required this.requestedAt,
+    required this.onChanged,
   });
 
   Future<void> _act(
@@ -77,10 +88,11 @@ class _RequestCard extends StatelessWidget {
   ) async {
     try {
       await action();
-    } on FirebaseException catch (e) {
+      onChanged();
+    } catch (e) {
       if (!context.mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('تعذر تنفيذ الإجراء: ${e.message ?? e.code}')),
+        SnackBar(content: Text('تعذر تنفيذ الإجراء: ${e}')),
       );
     }
   }

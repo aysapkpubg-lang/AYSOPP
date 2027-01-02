@@ -54,7 +54,7 @@ class _ExploreGroupsScreenState extends State<ExploreGroupsScreen> {
   final _db = FirebaseDatabase.instance;
   final String _myUid = FirebaseAuth.instance.currentUser!.uid;
 
-  StreamSubscription<DatabaseEvent>? _publicSub;
+  StreamSubscription<dynamic>? _publicSub;
   StreamSubscription<dynamic>? _joinedSub;
   List<PublicGroup> _groups = [];
   Set<String> _joined = {};
@@ -67,21 +67,9 @@ class _ExploreGroupsScreenState extends State<ExploreGroupsScreen> {
   @override
   void initState() {
     super.initState();
-    _publicSub = _db.ref('public_groups').onSaved.listen((e) {
-      if (!mounted) return;
-      final list = _asMap(e.snapshot.value)
-          .entries
-          .map((en) => PublicGroup.fromValue(en.key, en.value))
-          .toList()
-        ..sort((a, b) => a.name.compareTo(b.name));
-      setState(() {
-        _groups = list;
-        _loaded = true;
-        _failed = false;
-      });
-    }, onError: (_) {
-      if (mounted) setState(() => _failed = true);
-    });
+    _loadPublicFromServer();
+    _publicSub = Stream.periodic(const Duration(seconds: 30))
+        .listen((_) => _loadPublicFromServer());
     _loadJoinedFromServer();
     _joinedSub = Stream.periodic(const Duration(seconds: 10))
         .listen((_) => _loadJoinedFromServer());
@@ -91,6 +79,24 @@ class _ExploreGroupsScreenState extends State<ExploreGroupsScreen> {
     final ids = await fetchMyServerGroupIds();
     if (!mounted || ids == null) return;
     setState(() => _joined = ids.toSet());
+  }
+
+  Future<void> _loadPublicFromServer() async {
+    final list = await fetchPublicGroupsOnServer();
+    if (!mounted) return;
+    if (list == null) {
+      if (!_loaded) setState(() => _failed = true);
+      return;
+    }
+    final groups = list
+        .map((m) => PublicGroup.fromValue('${m['id']}', m))
+        .toList()
+      ..sort((a, b) => a.name.compareTo(b.name));
+    setState(() {
+      _groups = groups;
+      _loaded = true;
+      _failed = false;
+    });
   }
 
   @override

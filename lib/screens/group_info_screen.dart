@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'package:firebase_auth/firebase_auth.dart';
 import '../chat_api/current_user.dart';
 import 'package:firebase_database/firebase_database.dart';
@@ -41,6 +42,68 @@ class _GroupInfoScreenState extends State<GroupInfoScreen> {
   String _ownerUid = '';
   bool _isPrivate = false;
   bool _codeRequested = false;
+  // إعدادات الجروب من الخادم: الخصوصية والوضع البطيء، وتُحدَّث دورياً
+  bool? _serverIsPrivate;
+  int? _serverSlow;
+  Timer? _settingsTimer;
+  // دور المستخدم في الجروب من الخادم: null = ليس عضواً، و'banned' للمحظور
+  String? _myMembership;
+  bool _membershipLoaded = false;
+  // طلب الانضمام المعلق لي في الجروب الخاص، من الخادم
+  bool _joinPending = false;
+  // معلومات الجروب الأساسية من الخادم، وعدد طلبات الانضمام (للمالك والمشرفين)
+  Map<String, dynamic>? _infoSrv;
+  int _joinReqCount = 0;
+  // قائمة الأعضاء من الخادم، تشمل المحظورين بدور banned
+  List<Map<String, dynamic>> _membersSrv = [];
+  bool _membersLoaded = false;
+  bool _effPrivate(GroupInfo g) => _serverIsPrivate ?? g.isPrivate;
+
+  Future<void> _loadSettings() async {
+    final st = await fetchGroupSettingsOnServer(widget.groupId);
+    final role = await fetchMyRoleOnServer(widget.groupId);
+    final pending = await fetchMyJoinPendingOnServer(widget.groupId);
+    final mem = await fetchMembersOnServer(widget.groupId);
+    final info = await fetchGroupInfoOnServer(widget.groupId);
+    final jr = await fetchJoinRequestsOnServer(widget.groupId);
+    if (!mounted) return;
+    if (info != null) _infoSrv = info;
+    _joinReqCount = jr?.length ?? 0;
+    if (mem != null) {
+      _membersSrv = mem.map((m) => <String, dynamic>{
+        'uid': m['user_uid'],
+        'role': m['role'],
+        'joinedAt': DateTime.tryParse('${m['joined_at']}')?.millisecondsSinceEpoch ?? 0,
+      }).toList();
+      _membersLoaded = true;
+    }
+    if (pending != null) _joinPending = pending;
+    if (role != 'unknown') {
+      _myMembership = role;
+      _membershipLoaded = true;
+    }
+    if (st == null) {
+      setState(() {});
+      return;
+    }
+    setState(() {
+      _serverIsPrivate = st['isPrivate'] == true;
+      _serverSlow = st['slowModeSeconds'] is num ? (st['slowModeSeconds'] as num).toInt() : 0;
+    });
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    _loadSettings();
+    _settingsTimer = Timer.periodic(const Duration(seconds: 20), (_) => _loadSettings());
+  }
+
+  @override
+  void dispose() {
+    _settingsTimer?.cancel();
+    super.dispose();
+  }
   // دوري في الجروب: 'admin' للمالك والمشرفين، و'member' للبقية
   String _myRole = 'member';
   bool get _isRealOwner => _ownerUid == _myUid;
@@ -225,6 +288,7 @@ class _GroupInfoScreenState extends State<GroupInfoScreen> {
   Future<void> _join() async {
     if (_isPrivate) {
       await _run(() => requestJoin(widget.groupId));
+      if (mounted) setState(() => _joinPending = true);
       return;
     }
     await _run(() => joinGroup(widget.groupId));
@@ -232,29 +296,45 @@ class _GroupInfoScreenState extends State<GroupInfoScreen> {
 
   // زر الطلب للجروب الخاص، ويتحول إلى إلغاء الطلب إذا كان معلقاً
   Widget _requestButton() {
-    return StreamBuilder<DatabaseEvent>(
-      stream: _db.ref('join_requests/${widget.groupId}/$_myUid').onSaved,
-      builder: (context, rSnap) {
-        if (!rSnap.hasData) return const SizedBox.shrink();
-        if (rSnap.data!.snapshot.exists) {
-          return OutlinedButton.icon(
-            style: OutlinedButton.styleFrom(
-              minimumSize: const Size.fromHeight(52),
-              shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(18)),
-            ),
-            onPressed: () => _run(() => cancelJoinRequest(widget.groupId)),
-            icon: const Icon(Icons.hourglass_top_rounded),
-            label: const Text('طلبك قيد المراجعة، اضغط للإلغاء'),
-          );
-        }
-        return FilledButton.icon(
-          style: _bigButton,
-          onPressed: _join,
-          icon: const Icon(Icons.lock_person_rounded),
-          label: const Text('طلب انضمام'),
-        );
-      },
+    if (_joinPending) {
+      return OutlinedButton.icon(
+        style: OutlinedButton.styleFrom(
+          minimumSize: const Size.fromHeight(52),
+          shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(18)),
+        ),
+        onPressed: () async {
+          await _run(() => cancelJoinRequest(widget.groupId));
+          if (mounted) setState(() => _joinPending = false);
+        },
+        icon: const Icon(Icons.hourglass_top_rounded),
+        label: const Text('طلبك قيد المراجعة، اضغط للإلغاء'),
+      );
+    }
+    return FilledButton.icon(
+      style: _bigButton,
+      onPressed: _join,
+      icon: const Icon(Icons.lock_person_rounded),
+      label: const Text('طلب انضمام'),
+    );
+  }
+
+  // يستبدل الحقول المخزنة في الخادم (الاسم والوصف والمالك والكود والخصوصية) بقيمه، ويبقي الباقي من Firebase
+  GroupInfo _withServer(GroupInfo g) {
+    final sv = _infoSrv;
+    if (sv == null) return g;
+    return GroupInfo(
+      id: g.id,
+      name: '${sv['name'] ?? g.name}',
+      description: '${sv['description'] ?? g.description}',
+      pinned: g.pinned,
+      verified: g.verified,
+      ownerUid: '${sv['ownerUid'] ?? g.ownerUid}',
+      code: '${sv['code'] ?? g.code}',
+      isPrivate: _serverIsPrivate ?? g.isPrivate,
+      welcome: g.welcome,
+      rules: g.rules,
+      category: g.category,
     );
   }
 
@@ -262,24 +342,25 @@ class _GroupInfoScreenState extends State<GroupInfoScreen> {
   Widget _privacyCard(GroupInfo g) {
     return _card(
       SwitchListTile(
-        secondary: Icon(g.isPrivate ? Icons.lock_rounded : Icons.public_rounded),
+        secondary: Icon(_effPrivate(g) ? Icons.lock_rounded : Icons.public_rounded),
         title: const Text('جروب خاص'),
-        subtitle: Text(g.isPrivate
+        subtitle: Text(_effPrivate(g)
             ? 'الانضمام بطلب يقبله المشرف'
             : 'الانضمام مباشر لأي مستخدم'),
-        value: g.isPrivate,
-        onChanged: (v) => _run(() => setGroupPrivate(widget.groupId, v)),
+        value: _effPrivate(g),
+        onChanged: (v) {
+          setState(() => _serverIsPrivate = v);
+          _run(() => setGroupPrivate(widget.groupId, v));
+        },
       ),
     );
   }
 
   // بطاقة الوضع البطيء للمالك والمشرفين: اختيار الفاصل بين رسائل الأعضاء
   Widget _slowModeCard() {
-    return StreamBuilder<DatabaseEvent>(
-      stream: _db.ref('group_slow/${widget.groupId}').onSaved,
-      builder: (context, snap) {
-        final raw = snap.data?.snapshot.value;
-        final current = raw is num ? raw.toInt() : 0;
+    return Builder(
+      builder: (context) {
+        final current = _serverSlow ?? 0;
         final scheme = Theme.of(context).colorScheme;
         return _card(
           Padding(
@@ -375,11 +456,9 @@ class _GroupInfoScreenState extends State<GroupInfoScreen> {
   // مدخل طلبات الانضمام للمالك والمشرفين مع عدد الطلبات المعلقة
   Widget _requestsEntry() {
     if (!_isPrivate) return const SizedBox.shrink();
-    return StreamBuilder<DatabaseEvent>(
-      stream: _db.ref('join_requests/${widget.groupId}').onSaved,
-      builder: (context, snap) {
-        final raw = snap.data?.snapshot.value;
-        final n = raw is Map ? raw.length : 0;
+    return Builder(
+      builder: (context) {
+        final n = _joinReqCount;
         final scheme = Theme.of(context).colorScheme;
         return _card(
           ListTile(
@@ -601,48 +680,38 @@ class _GroupInfoScreenState extends State<GroupInfoScreen> {
   // زر الانضمام / المغادرة حسب حالتي
   Widget _membershipAction() {
     if (_isRealOwner) return const SizedBox.shrink();
-    return StreamBuilder<DatabaseEvent>(
-      stream: _db.ref('group_banned/${widget.groupId}/$_myUid').onSaved,
-      builder: (context, bSnap) {
-        return StreamBuilder<DatabaseEvent>(
-          stream: _db.ref('group_members/${widget.groupId}/$_myUid').onSaved,
-          builder: (context, mSnap) {
-            if (!bSnap.hasData || !mSnap.hasData) return const SizedBox.shrink();
-            final banned = bSnap.data!.snapshot.exists;
-            final member = mSnap.data!.snapshot.exists;
+    if (!_membershipLoaded) return const SizedBox.shrink();
+    final banned = _myMembership == 'banned';
+    final member = _myMembership != null && !banned;
 
-            Widget child;
-            if (banned) {
-              child = const Text('تم منعك من الانضمام إلى هذا الجروب');
-            } else if (member) {
-              child = OutlinedButton.icon(
-                style: OutlinedButton.styleFrom(
-                  minimumSize: const Size.fromHeight(52),
-                  foregroundColor: Colors.red,
-                  shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(18)),
-                ),
-                onPressed: _leave,
-                icon: const Icon(Icons.logout_rounded),
-                label: const Text('مغادرة الجروب'),
-              );
-            } else {
-              child = _isPrivate
-                  ? _requestButton()
-                  : FilledButton.icon(
-                      style: _bigButton,
-                      onPressed: _join,
-                      icon: const Icon(Icons.group_add_rounded),
-                      label: const Text('انضمام للجروب'),
-                    );
-            }
-            return Padding(
-              padding: const EdgeInsets.fromLTRB(16, 0, 16, 14),
-              child: Center(child: child),
+    Widget child;
+    if (banned) {
+      child = const Text('تم منعك من الانضمام إلى هذا الجروب');
+    } else if (member) {
+      child = OutlinedButton.icon(
+        style: OutlinedButton.styleFrom(
+          minimumSize: const Size.fromHeight(52),
+          foregroundColor: Colors.red,
+          shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(18)),
+        ),
+        onPressed: _leave,
+        icon: const Icon(Icons.logout_rounded),
+        label: const Text('مغادرة الجروب'),
+      );
+    } else {
+      child = _isPrivate
+          ? _requestButton()
+          : FilledButton.icon(
+              style: _bigButton,
+              onPressed: _join,
+              icon: const Icon(Icons.group_add_rounded),
+              label: const Text('انضمام للجروب'),
             );
-          },
-        );
-      },
+    }
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 0, 16, 14),
+      child: Center(child: child),
     );
   }
 
@@ -660,27 +729,16 @@ class _GroupInfoScreenState extends State<GroupInfoScreen> {
   }
 
   Widget _members() {
-    return StreamBuilder<DatabaseEvent>(
-      stream: _membersStream,
-      builder: (context, snap) {
-        if (!snap.hasData) {
+    return Builder(
+      builder: (context) {
+        if (!_membersLoaded) {
           return const Padding(
             padding: EdgeInsets.all(24),
             child: Center(child: CircularProgressIndicator()),
           );
         }
-        final raw = snap.data!.snapshot.value;
-        final members = <Map<String, dynamic>>[];
-        if (raw is Map) {
-          for (final e in raw.entries) {
-            final v = e.value is Map ? e.value as Map : const {};
-            members.add({
-              'uid': e.key as String,
-              'role': '${v['role'] ?? 'member'}',
-              'joinedAt': v['joinedAt'] is int ? v['joinedAt'] as int : 0,
-            });
-          }
-        }
+        // المحظورون يظهرون في قائمة المحظورين فقط
+        final members = _membersSrv.where((m) => m['role'] != 'banned').toList();
         members.sort((a, b) {
           final ar = a['role'] == 'admin' ? 0 : 1;
           final br = b['role'] == 'admin' ? 0 : 1;
@@ -787,50 +845,39 @@ class _GroupInfoScreenState extends State<GroupInfoScreen> {
   }
 
   Widget _banned() {
-    if (!_canModerate) {
-      _bannedListStream = null;
-      return const SizedBox.shrink();
-    }
-    _bannedListStream ??=
-        _db.ref('group_banned/${widget.groupId}').onSaved;
-    return StreamBuilder<DatabaseEvent>(
-      key: ValueKey(_bannedListStream),
-      stream: _bannedListStream,
-      builder: (context, snap) {
-        final raw = snap.data?.snapshot.value;
-        final uids = raw is Map
-            ? raw.keys.map((k) => k as String).toList()
-            : <String>[];
-        if (uids.isEmpty) return const SizedBox.shrink();
+    if (!_canModerate) return const SizedBox.shrink();
+    final uids = _membersSrv
+        .where((m) => m['role'] == 'banned')
+        .map((m) => m['uid'] as String)
+        .toList();
+    if (uids.isEmpty) return const SizedBox.shrink();
 
-        return _card(
-          Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              _sectionTitle('الممنوعون من الانضمام (${uids.length})'),
-              for (final uid in uids)
-                UserLive(
-                  uid: uid,
-                  builder: (context, u) => ListTile(
-                    leading: UserAvatar(user: u, openProfileOnTap: false),
-                    title: NameWithBadge(
-                      name: u.shownName,
-                      verified: u.verified, goldVerified: u.goldVerified,
-                      style: const TextStyle(fontSize: 16),
-                    ),
-                    subtitle: UsernameText(username: u.username),
-                    onTap: () => openUserProfile(context, uid),
-                    trailing: TextButton(
-                      onPressed: () => _unban(uid),
-                      child: const Text('السماح بالانضمام'),
-                    ),
-                  ),
+    return _card(
+      Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          _sectionTitle('الممنوعون من الانضمام (${uids.length})'),
+          for (final uid in uids)
+            UserLive(
+              uid: uid,
+              builder: (context, u) => ListTile(
+                leading: UserAvatar(user: u, openProfileOnTap: false),
+                title: NameWithBadge(
+                  name: u.shownName,
+                  verified: u.verified, goldVerified: u.goldVerified,
+                  style: const TextStyle(fontSize: 16),
                 ),
-              const SizedBox(height: 8),
-            ],
-          ),
-        );
-      },
+                subtitle: UsernameText(username: u.username),
+                onTap: () => openUserProfile(context, uid),
+                trailing: TextButton(
+                  onPressed: () => _unban(uid),
+                  child: const Text('السماح بالانضمام'),
+                ),
+              ),
+            ),
+          const SizedBox(height: 8),
+        ],
+      ),
     );
   }
 
@@ -863,10 +910,10 @@ class _GroupInfoScreenState extends State<GroupInfoScreen> {
             if (!snap.data!.snapshot.exists) {
               return const Center(child: Text('هذا الجروب غير موجود'));
             }
-            final g = GroupInfo.fromValue(
-                widget.groupId, snap.data!.snapshot.value);
+            final g = _withServer(GroupInfo.fromValue(
+                widget.groupId, snap.data!.snapshot.value));
             _ownerUid = g.ownerUid;
-            _isPrivate = g.isPrivate;
+            _isPrivate = _effPrivate(g);
             if (g.code.isEmpty && _isOwner && !_codeRequested) {
               _codeRequested = true;
               ensureGroupCode(g.id);

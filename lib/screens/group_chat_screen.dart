@@ -9,6 +9,7 @@ import 'group_server_sync.dart';
 import 'streaks.dart';
 import 'package:firebase_database/firebase_database.dart';
 import '../data/local_store.dart';
+import '../chat_api/groups_api.dart';
 import 'package:flutter/material.dart';
 import 'motion.dart';
 import 'package:flutter/services.dart';
@@ -102,6 +103,7 @@ class _GroupChatScreenState extends State<GroupChatScreen> {
   // الحذف التلقائي بعد 71 ساعة
   StreamSubscription<DatabaseEvent>? _offsetSub;
   Timer? _expiryTimer;
+  Timer? _roleTimer;
   int _serverOffset = 0;
   int get _nowMs => DateTime.now().millisecondsSinceEpoch + _serverOffset;
 
@@ -495,31 +497,19 @@ class _GroupChatScreenState extends State<GroupChatScreen> {
       if (_canRead) MessageCleanup.purgeGroup(widget.groupId);
       if (mounted) setState(() {});
     });
-    _memberSub = _db
-        .ref('group_members/${widget.groupId}/$_myUid')
-        .onSaved
-        .listen((e) {
-      _member = e.snapshot.exists;
-      final mv = e.snapshot.value;
-      _myRole = mv is Map ? '${mv['role'] ?? 'member'}' : 'member';
-      _joinedAt = mv is Map && mv['joinedAt'] is int ? mv['joinedAt'] as int : null;
-      _maybeWelcome();
-      _updateAccess();
-    }, onError: (_) {
-      _member = false;
-      _myRole = 'member';
-      _updateAccess();
-    });
-    _bannedSub = _db
-        .ref('group_banned/${widget.groupId}/$_myUid')
-        .onSaved
-        .listen((e) {
-      _banned = e.snapshot.exists;
-      _updateAccess();
-    }, onError: (_) {
-      _banned = false;
-      _updateAccess();
-    });
+    _refreshMyRole();
+    _roleTimer = Timer.periodic(const Duration(seconds: 30), (_) => _refreshMyRole());
+  }
+
+  // دور المستخدم وحظره من الخادم، يُحدَّث عند الفتح وكل 30 ثانية. عند فشل الاتصال تبقى الحالة كما هي
+  Future<void> _refreshMyRole() async {
+    final role = await fetchMyRoleOnServer(widget.groupId);
+    if (!mounted || role == 'unknown') return;
+    _banned = role == 'banned';
+    _member = role != null && role != 'banned';
+    _myRole = role ?? 'member';
+    _maybeWelcome();
+    _updateAccess();
   }
 
   // ---------- الرسائل المحفوظة على الجهاز: تظهر فوراً قبل وصول بيانات الخادم
@@ -684,6 +674,7 @@ class _GroupChatScreenState extends State<GroupChatScreen> {
     _ownerSub?.cancel();
     _offsetSub?.cancel();
     _expiryTimer?.cancel();
+    _roleTimer?.cancel();
     _memberSub?.cancel();
     _bannedSub?.cancel();
     _typingSub?.cancel();

@@ -202,3 +202,116 @@ Future<bool> deleteJoinOnServer(String gid, String uid) async {
     return false;
   }
 }
+
+/// قائمة طلبات الانضمام من الخادم للمالك والمشرفين. تُعيد null عند الفشل
+Future<List<Map<String, dynamic>>?> fetchJoinRequestsOnServer(String gid) async {
+  try {
+    final res = await http
+        .get(Uri.parse('$chatApiBase/api/group/$gid/join-requests'), headers: await pmAuthHeaders())
+        .timeout(const Duration(seconds: 15));
+    if (res.statusCode != 200) return null;
+    final data = jsonDecode(res.body) as List;
+    return data.map((e) => Map<String, dynamic>.from(e as Map)).toList();
+  } catch (_) {
+    return null;
+  }
+}
+
+/// أعضاء الجروب وأدوارهم من الخادم، ويشمل المحظورين بدور banned. تُعيد null عند الفشل
+Future<List<Map<String, dynamic>>?> fetchMembersOnServer(String gid) async {
+  try {
+    final res = await http
+        .get(Uri.parse('$chatApiBase/api/group/$gid/members'), headers: await pmAuthHeaders())
+        .timeout(const Duration(seconds: 15));
+    if (res.statusCode != 200) return null;
+    final data = jsonDecode(res.body) as List;
+    return data.map((e) => Map<String, dynamic>.from(e as Map)).toList();
+  } catch (_) {
+    return null;
+  }
+}
+
+/// دور المستخدم الحالي: owner/admin/member/banned، أو null إن لم يكن عضواً، أو 'unknown' عند فشل الاتصال
+Future<String?> fetchMyRoleOnServer(String gid) async {
+  try {
+    final res = await http
+        .get(Uri.parse('$chatApiBase/api/group/$gid/me'), headers: await pmAuthHeaders())
+        .timeout(const Duration(seconds: 15));
+    if (res.statusCode != 200) return 'unknown';
+    final data = jsonDecode(res.body) as Map<String, dynamic>;
+    return data['role'] as String?;
+  } catch (_) {
+    return 'unknown';
+  }
+}
+
+/// إعدادات الجروب من الخادم: isPrivate و slowModeSeconds. تُعيد null عند الفشل
+Future<Map<String, dynamic>?> fetchGroupSettingsOnServer(String gid) async {
+  try {
+    final res = await http
+        .get(Uri.parse('$chatApiBase/api/group/$gid/settings'), headers: await pmAuthHeaders())
+        .timeout(const Duration(seconds: 15));
+    if (res.statusCode != 200) return null;
+    return jsonDecode(res.body) as Map<String, dynamic>;
+  } catch (_) {
+    return null;
+  }
+}
+
+/// يعدّل إعداداً واحداً أو أكثر على الخادم. يعيد true عند النجاح
+Future<bool> patchGroupSettingsOnServer(String gid, {bool? isPrivate, int? slowModeSeconds}) async {
+  try {
+    final body = <String, dynamic>{};
+    if (isPrivate != null) body['isPrivate'] = isPrivate;
+    if (slowModeSeconds != null) body['slowModeSeconds'] = slowModeSeconds;
+    final headers = await pmAuthHeaders();
+    final res = await http
+        .patch(Uri.parse('$chatApiBase/api/group/$gid/settings'),
+            headers: {...headers, 'Content-Type': 'application/json'}, body: jsonEncode(body))
+        .timeout(const Duration(seconds: 15));
+    return res.statusCode == 200;
+  } catch (_) {
+    return false;
+  }
+}
+
+/// هل لدى المستخدم طلب انضمام معلق لهذا الجروب؟ تُعيد null عند الفشل
+Future<bool?> fetchMyJoinPendingOnServer(String gid) async {
+  try {
+    final res = await http
+        .get(Uri.parse('$chatApiBase/api/group/$gid/join-request/me'), headers: await pmAuthHeaders())
+        .timeout(const Duration(seconds: 15));
+    if (res.statusCode != 200) return null;
+    final data = jsonDecode(res.body) as Map<String, dynamic>;
+    return data['pending'] == true;
+  } catch (_) {
+    return null;
+  }
+}
+
+/// المعلومات الأساسية للجروب من الخادم: الاسم والوصف والمالك والكود والخصوصية. تُعيد null عند الفشل
+Future<Map<String, dynamic>?> fetchGroupInfoOnServer(String gid) async {
+  try {
+    final res = await http
+        .get(Uri.parse('$chatApiBase/api/group/$gid/info'), headers: await pmAuthHeaders())
+        .timeout(const Duration(seconds: 15));
+    if (res.statusCode != 200) return null;
+    return jsonDecode(res.body) as Map<String, dynamic>;
+  } catch (_) {
+    return null;
+  }
+}
+
+/// الجروبات العامة للاستكشاف من الخادم (id, name, description, category, ownerUid, memberCount)
+Future<List<Map<String, dynamic>>?> fetchPublicGroupsOnServer() async {
+  try {
+    final res = await http
+        .get(Uri.parse('$chatApiBase/api/groups/public'), headers: await pmAuthHeaders())
+        .timeout(const Duration(seconds: 15));
+    if (res.statusCode != 200) return null;
+    final data = jsonDecode(res.body) as List;
+    return data.map((e) => Map<String, dynamic>.from(e as Map)).toList();
+  } catch (_) {
+    return null;
+  }
+}

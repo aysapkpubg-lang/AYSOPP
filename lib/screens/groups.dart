@@ -194,8 +194,9 @@ String slowModeCountdownText(int seconds) {
 }
 
 /// تفعيل الوضع البطيء أو تعطيله (المشرفون والمالك فقط)
-Future<void> setSlowMode(String gid, int seconds) {
-  return FirebaseDatabase.instance.ref('group_slow/$gid').set(seconds);
+Future<void> setSlowMode(String gid, int seconds) async {
+  if (!await patchGroupSettingsOnServer(gid, slowModeSeconds: seconds)) throw Exception('تعذّر حفظ الوضع البطيء على الخادم');
+  await FirebaseDatabase.instance.ref('group_slow/$gid').set(seconds);
 }
 
 /// إرسال طلب انضمام لجروب خاص
@@ -235,6 +236,7 @@ Future<void> rejectJoinRequest(String gid, String uid) async {
 /// تغيير خصوصية الجروب. عند التحويل إلى عام تُحذف الطلبات المعلقة واحداً واحداً
 /// (القواعد تسمح بحذف كل طلب على حدة، لا بحذف المسار كله)
 Future<void> setGroupPrivate(String gid, bool isPrivate) async {
+  if (!await patchGroupSettingsOnServer(gid, isPrivate: isPrivate)) throw Exception('تعذّر تغيير الخصوصية على الخادم');
   final db = FirebaseDatabase.instance;
   final updates = <String, Object?>{'groups/$gid/isPrivate': isPrivate};
   // الفهرس العام: يُضاف الجروب عند التحويل إلى عام ويُحذف عند التحويل إلى خاص
