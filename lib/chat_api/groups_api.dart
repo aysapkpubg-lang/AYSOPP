@@ -166,3 +166,39 @@ Future<bool> deleteGroupOnServer(String gid) async {
     return false;
   }
 }
+
+/// يقدّم طلب انضمام لجروب خاص على الخادم. يعيد true عند النجاح
+Future<bool> requestJoinOnServer(String gid) async {
+  try {
+    final res = await http
+        .post(Uri.parse('$chatApiBase/api/group/$gid/join-request'), headers: await pmAuthHeaders())
+        .timeout(const Duration(seconds: 15));
+    return res.statusCode == 200;
+  } catch (_) {
+    return false;
+  }
+}
+
+/// يقبل طلب انضمام على الخادم، فيصبح العضو عضواً ويُحذف الطلب. يعيد true عند النجاح
+Future<bool> approveJoinOnServer(String gid, String uid) async {
+  try {
+    final res = await http
+        .post(Uri.parse('$chatApiBase/api/group/$gid/join-requests/$uid/approve'), headers: await pmAuthHeaders())
+        .timeout(const Duration(seconds: 15));
+    return res.statusCode == 200;
+  } catch (_) {
+    return false;
+  }
+}
+
+/// يرفض طلب انضمام أو يلغيه على الخادم. يعيد true عند النجاح
+Future<bool> deleteJoinOnServer(String gid, String uid) async {
+  try {
+    final res = await http
+        .delete(Uri.parse('$chatApiBase/api/group/$gid/join-requests/$uid'), headers: await pmAuthHeaders())
+        .timeout(const Duration(seconds: 15));
+    return res.statusCode == 200;
+  } catch (_) {
+    return false;
+  }
+}

@@ -199,21 +199,23 @@ Future<void> setSlowMode(String gid, int seconds) {
 }
 
 /// إرسال طلب انضمام لجروب خاص
-Future<void> requestJoin(String gid) {
-  return FirebaseDatabase.instance
+Future<void> requestJoin(String gid) async {
+  if (!await requestJoinOnServer(gid)) throw Exception('تعذّر إرسال الطلب على الخادم');
+  await FirebaseDatabase.instance
       .ref('join_requests/$gid/$_myUid')
       .set({'requestedAt': ServerValue.timestamp});
 }
 
 /// إلغاء طلب الانضمام الذي أرسلته
-Future<void> cancelJoinRequest(String gid) {
-  return FirebaseDatabase.instance.ref('join_requests/$gid/$_myUid').remove();
+Future<void> cancelJoinRequest(String gid) async {
+  if (!await deleteJoinOnServer(gid, _myUid)) throw Exception('تعذّر إلغاء الطلب على الخادم');
+  await FirebaseDatabase.instance.ref('join_requests/$gid/$_myUid').remove();
 }
 
 /// قبول طلب انضمام: يصبح صاحبه عضواً ويُحذف الطلب
 Future<void> approveJoinRequest(String gid, String uid) async {
   // الخادم يحدد من يستطيع الكتابة في الجروب، فيُنفَّذ أولاً
-  if (!await addMemberOnServer(gid, uid)) throw Exception('تعذّر قبول العضو على الخادم');
+  if (!await approveJoinOnServer(gid, uid)) throw Exception('تعذّر قبول العضو على الخادم');
   await FirebaseDatabase.instance.ref().update({
     'group_members/$gid/$uid': {
       'role': 'member',
@@ -225,8 +227,9 @@ Future<void> approveJoinRequest(String gid, String uid) async {
 }
 
 /// رفض طلب انضمام
-Future<void> rejectJoinRequest(String gid, String uid) {
-  return FirebaseDatabase.instance.ref('join_requests/$gid/$uid').remove();
+Future<void> rejectJoinRequest(String gid, String uid) async {
+  if (!await deleteJoinOnServer(gid, uid)) throw Exception('تعذّر رفض الطلب على الخادم');
+  await FirebaseDatabase.instance.ref('join_requests/$gid/$uid').remove();
 }
 
 /// تغيير خصوصية الجروب. عند التحويل إلى عام تُحذف الطلبات المعلقة واحداً واحداً
