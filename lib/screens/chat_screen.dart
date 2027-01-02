@@ -102,7 +102,7 @@ class _ChatScreenState extends State<ChatScreen> {
   bool _isExpired(Map<String, dynamic> m) {
     final t = m['time'];
     if (t is! int) return false;
-    return _nowMs - t >= _messageLifetime.inMilliseconds;
+    return false; // الرسائل دائمة
   }
 
   // نص الوقت المتبقي على حذف الرسالة

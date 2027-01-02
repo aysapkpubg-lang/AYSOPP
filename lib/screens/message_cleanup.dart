@@ -8,8 +8,8 @@ class MessageCleanup {
   static const Duration lifetime = Duration(hours: 71);
   static bool _running = false;
 
-  static bool isExpired(Object? time, int nowMs) =>
-      time is int && nowMs - time >= lifetime.inMilliseconds;
+  // الرسائل دائمة: لا تنتهي صلاحيتها
+  static bool isExpired(Object? time, int nowMs) => false;
 
   /// نص الوقت المتبقي على حذف الرسالة
   static String remainingText(Object? time, int nowMs) {
@@ -109,6 +109,8 @@ class MessageCleanup {
   }
 
   static Future<void> run() async {
+    // الرسائل دائمة: لا حذف تلقائي
+    return;
     if (_running) return;
     final user = FirebaseAuth.instance.currentUser;
     if (user == null) return;

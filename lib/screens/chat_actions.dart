@@ -119,7 +119,7 @@ Future<bool?> _confirmClear(BuildContext context) {
             icon: Icons.schedule_rounded,
             color: Colors.white70,
             text:
-                'الرسائل تبقى على الخادم وتُحذف تلقائياً بعد 71 ساعة كالمعتاد.',
+                'الرسائل تبقى محفوظة ولا تُحذف تلقائياً.',
           ),
           SizedBox(height: 10),
           _ImpactRow(
