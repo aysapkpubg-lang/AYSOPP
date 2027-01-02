@@ -1,13 +1,15 @@
-import 'package:firebase_auth/firebase_auth.dart';
-import 'package:firebase_database/firebase_database.dart';
-import 'package:flutter_bloc/flutter_bloc.dart';
+import 'dart:convert';
 
-import '../../data/app_database.dart';
-import '../../screens/verify_email_screen.dart';
+import 'package:firebase_auth/firebase_auth.dart';
+import 'package:flutter_bloc/flutter_bloc.dart';
+import 'package:http/http.dart' as http;
+
+import '../../chat_api/server_auth.dart';
 
 enum RegistrationStatus { loading, ready, needsProfile, taken, error }
 
-/// إكمال بيانات الحساب الموثّق (حجز الاسم والملف الشخصي) قبل فتح التطبيق.
+/// Completes account setup (username and profile) using the server.
+/// The server is the source of truth for the profile.
 class RegistrationCubit extends Cubit<RegistrationStatus> {
   RegistrationCubit(this.user) : super(RegistrationStatus.loading) {
     load();
@@ -15,53 +17,27 @@ class RegistrationCubit extends Cubit<RegistrationStatus> {
 
   final User user;
 
-  // الحساب الذي اكتمل تسجيله من قبل يُفتح مباشرة بلا شبكة
-  static const _readyPrefix = 'registration/ready/';
-
   Future<void> load() async {
     _set(RegistrationStatus.loading);
-    if (await _wasReady()) {
-      _set(RegistrationStatus.ready);
-      return;
-    }
     try {
-      // تحديث الرمز أولاً، لأن القواعد تعتمد على حالة التحقق فيه
-      await user.getIdToken(true);
-      if (!await completePendingRegistration(user)) {
-        _set(RegistrationStatus.taken);
-        // اسم المستخدم حُجز في الأثناء، فنحذف الحساب ليُنشأ من جديد
-        await user.delete();
+      final token = await user.getIdToken(true);
+      final res = await http
+          .get(
+            Uri.parse('$chatApiBase/api/me'),
+            headers: {'Authorization': 'Bearer $token'},
+          )
+          .timeout(const Duration(seconds: 15));
+      if (res.statusCode != 200) {
+        _set(RegistrationStatus.error);
         return;
       }
-      // حسابات Google والهاتف لا تملك ملفاً بعد
-      final profile = await FirebaseDatabase.instance
-          .ref('users/${user.uid}/username')
-          .get();
-      if (profile.exists) await _markReady();
-      _set(profile.exists
+      final body = jsonDecode(res.body) as Map<String, dynamic>;
+      final hasProfile = body['username'] != null;
+      _set(hasProfile
           ? RegistrationStatus.ready
           : RegistrationStatus.needsProfile);
     } catch (_) {
-      // فشل الحذف بعد taken لا يغيّر الحالة
-      if (state != RegistrationStatus.taken) _set(RegistrationStatus.error);
-    }
-  }
-
-  Future<bool> _wasReady() async {
-    try {
-      return await AppDatabase.instance
-              .snapshot('$_readyPrefix${user.uid}') ==
-          true;
-    } catch (_) {
-      return false;
-    }
-  }
-
-  Future<void> _markReady() async {
-    try {
-      await AppDatabase.instance.saveSnapshot('$_readyPrefix${user.uid}', true);
-    } catch (_) {
-      // لا يوقف فشل الحفظ المحلي فتح التطبيق
+      _set(RegistrationStatus.error);
     }
   }
 

@@ -1,14 +1,16 @@
+import 'dart:convert';
 import 'dart:math';
 
 import 'package:firebase_auth/firebase_auth.dart';
-import 'package:firebase_database/firebase_database.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
+import 'package:http/http.dart' as http;
 
+import '../../chat_api/server_auth.dart';
 import '../../screens/username.dart';
 import '../auth/auth_state.dart';
 import 'complete_profile_state.dart';
 
-/// منطق إكمال الحساب وحجز اسم المستخدم، منفصل عن الواجهة.
+/// Completes the account and claims a username on the server.
 class CompleteProfileCubit extends Cubit<CompleteProfileState> {
   CompleteProfileCubit() : super(const CompleteProfileState());
 
@@ -30,33 +32,44 @@ class CompleteProfileCubit extends Cubit<CompleteProfileState> {
 
     _set(state.copyWith(loading: true));
     try {
-      // إذا كان الاسم مستخدماً نضيف 5 أرقام عشوائية ونحاول مجدداً
+      final token = await user.getIdToken();
       final base = username.trim().toLowerCase();
       var candidate = base;
-      var claimed = await claimUsername(user.uid, candidate);
+      var result = await _post(token, name, candidate);
       final random = Random();
-      for (var i = 0; i < 5 && !claimed; i++) {
+      // If the name is taken, add 5 random digits and retry
+      for (var i = 0; i < 5 && result == 409; i++) {
         final digits = List.generate(5, (_) => random.nextInt(10)).join();
         candidate = '$base$digits';
-        claimed = await claimUsername(user.uid, candidate);
+        result = await _post(token, name, candidate);
       }
-      if (!claimed) {
-        _notify('تعذر حجز اسم مستخدم، جرّب اسماً آخر');
+      if (result != 200) {
+        _notify(result == 409
+            ? 'تعذر حجز اسم مستخدم، جرّب اسماً آخر'
+            : 'تعذر حفظ الملف الشخصي (${result})');
         return;
       }
       _set(state.copyWith(claimedUsername: candidate));
-      await FirebaseDatabase.instance.ref('users/${user.uid}').set({
-        'name': name,
-        'username': candidate,
-      });
       _set(state.copyWith(done: true));
-    } on FirebaseException catch (e) {
-      _notify('خطأ في قاعدة البيانات: ${e.message ?? e.code}');
     } catch (e) {
       _notify('حدث خطأ غير متوقع: $e');
     } finally {
       _set(state.copyWith(loading: false));
     }
+  }
+
+  Future<int> _post(String token, String name, String username) async {
+    final res = await http
+        .post(
+          Uri.parse('$chatApiBase/api/me/profile'),
+          headers: {
+            'Authorization': 'Bearer $token',
+            'Content-Type': 'application/json',
+          },
+          body: jsonEncode({'display_name': name, 'username': username}),
+        )
+        .timeout(const Duration(seconds: 15));
+    return res.statusCode;
   }
 
   Future<void> signOut() => FirebaseAuth.instance.signOut();

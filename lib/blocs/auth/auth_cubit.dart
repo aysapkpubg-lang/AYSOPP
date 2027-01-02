@@ -1,6 +1,7 @@
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 
+import '../../chat_api/server_auth.dart';
 import '../../screens/account_manager.dart';
 import '../../screens/social_auth.dart';
 import '../../screens/username.dart';
@@ -66,6 +67,8 @@ class AuthCubit extends Cubit<AuthState> {
         .signInWithEmailAndPassword(email: email, password: password);
     final user = cred.user;
     if (user != null) await AccountManager.rememberPassword(user, password);
+    // نرسل توكن Firebase للسيرفر ليحفظ جلسته، كما يفعل زر Google
+    if (user != null) await linkServerSession(await user.getIdToken());
   }
 
   Future<void> _register(
