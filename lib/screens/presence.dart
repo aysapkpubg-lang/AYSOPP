@@ -1,3 +1,4 @@
+import '../chat_api/presence_api.dart';
 import 'dart:async';
 
 import 'package:firebase_auth/firebase_auth.dart';
@@ -8,6 +9,7 @@ import 'app_settings.dart';
 
 class Presence {
   static StreamSubscription<DatabaseEvent>? _sub;
+  static StreamSubscription<dynamic>? _beat;
 
   // هل التطبيق في المقدمة؟ الحالة "متصل" تعني أن المستخدم فعلاً داخل التطبيق
   static bool _foreground = true;
@@ -21,6 +23,7 @@ class Presence {
     await FirebaseDatabase.instance
         .ref('presence/${user.uid}')
         .set(_payload(online: fg));
+    postMyPresence(online: fg && !AppSettings.flag('hide_online'));
     await _lastSeenRef(user.uid).set(ServerValue.timestamp);
   }
 
@@ -54,10 +57,17 @@ class Presence {
       await _lastSeenRef(user.uid).onDisconnect().set(ServerValue.timestamp);
       // الاتصال وحده لا يعني الحضور: نكتب "متصل" فقط إذا كان التطبيق في المقدمة
       await myRef.set(_payload(online: _foreground));
+      postMyPresence(online: _foreground && !AppSettings.flag('hide_online'));
       await _lastSeenRef(user.uid).set(ServerValue.timestamp);
     });
     WidgetsBinding.instance.removeObserver(_lifecycle);
     WidgetsBinding.instance.addObserver(_lifecycle);
+    _beat?.cancel();
+    _beat = Stream.periodic(const Duration(seconds: 60)).listen((_) {
+      if (_foreground) {
+        postMyPresence(online: !AppSettings.flag('hide_online'));
+      }
+    });
   }
 
   // يُعيد تطبيق الخصوصية فوراً بعد تغيير الإعداد
@@ -73,7 +83,10 @@ class Presence {
     WidgetsBinding.instance.removeObserver(_lifecycle);
     await _sub?.cancel();
     _sub = null;
+    _beat?.cancel();
+    _beat = null;
     if (user != null) {
+      postMyPresence(online: false);
       await FirebaseDatabase.instance
           .ref('presence/${user.uid}')
           .set(_payload(online: false));
