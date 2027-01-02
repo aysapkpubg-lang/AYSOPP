@@ -19,8 +19,6 @@ import 'notifications_screen.dart';
 import 'verified_badge.dart';
 import 'push.dart';
 import 'drafts.dart';
-import 'message_requests.dart';
-import 'message_requests_screen.dart';
 import 'contact_aliases.dart';
 import 'streaks.dart';
 import 'app_settings.dart';
@@ -90,66 +88,6 @@ class _HomeViewState extends State<_HomeView> with WidgetsBindingObserver {
   }
 
   // البطاقة العلوية لطلبات المراسلة: تظهر فقط عند وجود طلبات
-  Widget _requestsBanner() {
-    final cs = Theme.of(context).colorScheme;
-    final count = _s.requestFrom.length;
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(12, 10, 12, 4),
-      child: Material(
-        color: cs.primaryContainer,
-        borderRadius: BorderRadius.circular(16),
-        child: InkWell(
-          borderRadius: BorderRadius.circular(16),
-          onTap: () => Navigator.push(
-            context,
-            fadeScaleRoute(const MessageRequestsScreen()),
-          ),
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-            child: Row(
-              children: [
-                Container(
-                  width: 40,
-                  height: 40,
-                  decoration: BoxDecoration(
-                    color: cs.primary,
-                    shape: BoxShape.circle,
-                  ),
-                  child: Icon(Icons.mark_chat_unread_rounded,
-                      color: cs.onPrimary, size: 20),
-                ),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        'طلبات المراسلة',
-                        style: TextStyle(
-                          fontWeight: FontWeight.w700,
-                          color: cs.onPrimaryContainer,
-                        ),
-                      ),
-                      const SizedBox(height: 2),
-                      Text(
-                        '$count ${count == 1 ? 'طلب' : 'طلبات'} بانتظار ردك',
-                        style: TextStyle(
-                          fontSize: 12,
-                          color: cs.onPrimaryContainer.withOpacity(0.8),
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-                Icon(Icons.chevron_left_rounded,
-                    color: cs.onPrimaryContainer),
-              ],
-            ),
-          ),
-        ),
-      ),
-    );
-  }
 
   Widget _sectionTitle(String text) {
     return Padding(
@@ -457,10 +395,7 @@ class _HomeViewState extends State<_HomeView> with WidgetsBindingObserver {
         .where((g) => !adminPinned.contains(g) && !groupPins.contains(g))
         .toList();
 
-    // محادثات أصحاب طلبات المراسلة تُخفى حتى القبول
-    final entries = all
-        .where((e) => !s.requestFrom.contains('${e.value['with']}'))
-        .toList();
+    final entries = all;
 
     final chatPinIds = s.chatPins.toSet();
     final archivedChats =
@@ -505,7 +440,7 @@ class _HomeViewState extends State<_HomeView> with WidgetsBindingObserver {
                           cArchived.where((e) => unreadChat(e.key)).toList();
                     }
 
-                    final nothingShown = (s.requestFrom.isEmpty || !showChats) &&
+                    final nothingShown = 
                         gAdmin.isEmpty &&
                         gPins.isEmpty &&
                         cPinned.isEmpty &&
@@ -589,8 +524,6 @@ class _HomeViewState extends State<_HomeView> with WidgetsBindingObserver {
                       content = ListView(
                         padding: const EdgeInsets.only(bottom: 96),
                         children: [
-                          if (showChats && s.requestFrom.isNotEmpty)
-                            _requestsBanner(),
                           if (gAdmin.isNotEmpty) ...[
                             _sectionTitle('مثبّت من الإدارة'),
                             for (final g in gAdmin)

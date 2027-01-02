@@ -1,3 +1,4 @@
+import '../chat_api/users_api.dart';
 import 'package:firebase_database/firebase_database.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
@@ -47,11 +48,8 @@ class _MentionTextState extends State<MentionText> {
   // يبحث عن uid صاحب الاسم ثم يفتح حسابه
   Future<void> _open(String username) async {
     try {
-      final snap = await FirebaseDatabase.instance
-          .ref('usernames/${username.toLowerCase()}')
-          .get();
+      final uid = await findUidByUsername(username);
       if (!mounted) return;
-      final uid = snap.value;
       if (uid is String && uid.isNotEmpty) {
         openUserProfile(context, uid);
       } else {

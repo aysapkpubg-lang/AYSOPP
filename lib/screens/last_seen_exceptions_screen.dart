@@ -1,3 +1,4 @@
+import '../chat_api/users_api.dart';
 import 'dart:async';
 
 import 'package:firebase_auth/firebase_auth.dart';
@@ -71,9 +72,7 @@ class _LastSeenExceptionsScreenState extends State<LastSeenExceptionsScreen> {
     }
     setState(() => _busy = true);
     try {
-      final uid =
-          (await FirebaseDatabase.instance.ref('usernames/$username').get())
-              .value;
+      final uid = await findUidByUsername(username);
       if (uid is! String || uid.isEmpty) {
         _snack('لا يوجد مستخدم بهذا الاسم');
         return;

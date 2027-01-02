@@ -1,6 +1,8 @@
 import '../chat_api/chat_prefs.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_database/firebase_database.dart';
+import '../chat_api/chat_list.dart' show fetchServerChats, deleteChatOnServer;
+import '../chat_api/chat_list.dart' show fetchServerChats;
 import 'package:flutter/material.dart';
 import 'groups.dart' show GroupAvatar;
 import 'chat_server_sync.dart';
@@ -19,9 +21,11 @@ Future<int> countPersonalPins() async {
   final db = FirebaseDatabase.instance;
   final uid = currentUid();
   final groupPins = (await db.ref('user_pins/$uid').get()).value;
-  final chatPins = (await db.ref('user_chat_pins/$uid').get()).value;
+  final prefs = await fetchChatPrefs() ?? const <Map<String, dynamic>>[];
+  final chatPins = {for (final r in prefs) if (r['pinned'] == true) '${r['chatId']}': true};
   final groups = (await db.ref('user_groups/$uid').get()).value;
-  final chats = (await db.ref('user_chats/$uid').get()).value;
+  final chatList = await fetchServerChats() ?? const <Map<String, dynamic>>[];
+  final chats = {for (final c in chatList) '${c['chatId']}': true};
 
   int valid(Object? pins, Object? existing) {
     if (pins is! Map || existing is! Map) return 0;
@@ -37,11 +41,21 @@ Future<String?> setPersonalPin({
   required String id,
   required bool pin,
 }) async {
-  final node = isChat ? 'user_chat_pins' : 'user_pins';
-  final ref = FirebaseDatabase.instance.ref('$node/${currentUid()}/$id');
+  if (isChat) {
+    // التثبيت الشخصي للدردشات على الخادم فقط
+    if (!pin) {
+      _mirrorPin(id, false);
+      return null;
+    }
+    if (await countPersonalPins() >= kMaxPersonalPins) {
+      return 'وصلت للحد الأقصى ($kMaxPersonalPins) من التثبيتات. ألغِ تثبيت شيء لتثبيته';
+    }
+    _mirrorPin(id, true);
+    return null;
+  }
+  final ref = FirebaseDatabase.instance.ref('user_pins/${currentUid()}/$id');
   if (!pin) {
     await ref.remove();
-    if (isChat) _mirrorPin(id, false);
     return null;
   }
   final count = await countPersonalPins();
@@ -49,7 +63,6 @@ Future<String?> setPersonalPin({
     return 'وصلت للحد الأقصى ($kMaxPersonalPins) من التثبيتات. ألغِ تثبيت شيء لتثبيت غيره';
   }
   await ref.set(true);
-  if (isChat) _mirrorPin(id, true);
   return null;
 }
 
@@ -82,22 +95,13 @@ Future<void> deleteMyChat(String other) async {
   final db = FirebaseDatabase.instance;
   final me = currentUid();
   final chatId = chatIdWith(other);
-  final msgs = (await db.ref('chats/$chatId/messages').get()).value;
-
-  final updates = <String, Object?>{
+  // رسائلي تُحذف من الخادم، والدردشة تُخفى من قائمتي
+  final ok = await deleteChatOnServer(other);
+  if (!ok) throw Exception('تعذّر حذف الدردشة');
+  await db.ref().update({
     'user_chats/$me/$chatId': null,
     'user_chat_pins/$me/$chatId': null,
-    'chats/$chatId/typing/$me': null,
-  };
-  if (msgs is Map) {
-    for (final e in msgs.entries) {
-      final v = e.value;
-      if (v is Map && v['sender'] == me) {
-        updates['chats/$chatId/messages/${e.key}'] = null;
-      }
-    }
-  }
-  await db.ref().update(updates);
+  });
 }
 
 Future<void> confirmAndDeleteChat(BuildContext context, String other) async {
@@ -152,16 +156,11 @@ Future<void> forwardMessage(BuildContext context, String text,
   final targets = <({String id, String name, bool isGroup})>[];
 
   try {
-    final chats = (await db.ref('user_chats/$me').get()).value;
-    if (chats is Map) {
-      for (final e in chats.entries) {
-        final v = e.value;
-        final other = v is Map ? '${v['with'] ?? ''}' : '';
-        if (other.isEmpty) continue;
-        final u = (await db.ref('users/$other').get()).value;
-        final name = u is Map ? '${u['name'] ?? 'مستخدم'}' : 'مستخدم';
-        targets.add((id: '${e.key}', name: name, isGroup: false));
-      }
+    for (final c in await fetchServerChats() ?? const <Map<String, dynamic>>[]) {
+      final other = '${c['otherUid'] ?? ''}';
+      if (other.isEmpty) continue;
+      final name = (c['otherName'] ?? c['otherUsername'] ?? 'مستخدم').toString();
+      targets.add((id: '${c['chatId']}', name: name, isGroup: false));
     }
     final groups = (await db.ref('user_groups/$me').get()).value;
     if (groups is Map) {
@@ -246,10 +245,7 @@ Future<void> setChatPref(String chatId, {bool? muted, bool? archived}) {
 
 /// تعليم الدردشة كغير مقروءة (أو إزالة العلامة). تُزال تلقائياً عند فتحها
 Future<void> setChatMarkedUnread(String chatId, bool marked) {
-  syncChatMarkToServer(chatId, currentUid(), marked);
-  final ref = FirebaseDatabase.instance
-      .ref('chat_marked_unread/${currentUid()}/$chatId');
-  return marked ? ref.set(true) : ref.remove();
+  return syncChatMarkToServer(chatId, currentUid(), marked);
 }
 
 /// قائمة الضغط المطوّل على جروب أو دردشة: تثبيت شخصي، وحذف للدردشات
@@ -260,12 +256,9 @@ Future<void> showPersonalPinSheet(
   bool adminPinned = false,
   String? deleteChatWith,
 }) async {
-  final node = isChat ? 'user_chat_pins' : 'user_pins';
-  final myPin = (await FirebaseDatabase.instance
-              .ref('$node/${currentUid()}/$id')
-              .get())
-          .value ==
-      true;
+  final myPin = isChat
+      ? ((await fetchChatPrefs()) ?? const <Map<String, dynamic>>[]).any((r) => r['chatId'] == id && r['pinned'] == true)
+      : (await FirebaseDatabase.instance.ref('user_pins/${currentUid()}/$id').get()).value == true;
   if (!context.mounted) return;
 
   // حالة الكتم والأرشفة للدردشات الخاصة فقط
@@ -273,11 +266,8 @@ Future<void> showPersonalPinSheet(
   bool archived = false;
   bool markedUnread = false;
   if (deleteChatWith != null) {
-    markedUnread = (await FirebaseDatabase.instance
-                .ref('chat_marked_unread/${currentUid()}/$id')
-                .get())
-            .value ==
-        true;
+    markedUnread = ((await fetchServerChats()) ?? const [])
+        .any((c) => c['chatId'] == id && c['marked'] == true);
     final pref = (await FirebaseDatabase.instance
             .ref('user_chat_prefs/${currentUid()}/$id')
             .get())

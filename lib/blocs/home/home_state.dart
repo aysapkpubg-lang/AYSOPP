@@ -12,7 +12,6 @@ class HomeState {
     this.myGroups = const [],
     this.archivedIds = const {},
     this.drafts = const {},
-    this.requestFrom = const {},
     this.update,
     this.updateHidden = false,
   });
@@ -26,7 +25,6 @@ class HomeState {
   final List<String> myGroups;
   final Set<String> archivedIds;
   final Map<String, String> drafts;
-  final Set<String> requestFrom;
   final UpdateInfo? update;
   final bool updateHidden;
 
@@ -39,7 +37,6 @@ class HomeState {
     List<String>? myGroups,
     Set<String>? archivedIds,
     Map<String, String>? drafts,
-    Set<String>? requestFrom,
     UpdateInfo? update,
     bool? updateHidden,
   }) {
@@ -52,7 +49,6 @@ class HomeState {
       myGroups: myGroups ?? this.myGroups,
       archivedIds: archivedIds ?? this.archivedIds,
       drafts: drafts ?? this.drafts,
-      requestFrom: requestFrom ?? this.requestFrom,
       update: update ?? this.update,
       updateHidden: updateHidden ?? this.updateHidden,
     );

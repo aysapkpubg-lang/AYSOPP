@@ -1,3 +1,4 @@
+import '../chat_api/users_api.dart';
 import 'package:firebase_database/firebase_database.dart';
 
 // الحد الأدنى لطول اسم المستخدم
@@ -19,24 +20,13 @@ String? validateUsername(String raw) {
   return null;
 }
 
-// يحجز الاسم للمستخدم بشكل ذري. يعيد false إذا كان الاسم مستخدماً
+// يتحقق أن الاسم غير مستخدم من حساب آخر. الخادم يفرض التفرّد عند الحفظ
 Future<bool> claimUsername(String uid, String raw) async {
-  final username = raw.trim().toLowerCase();
-  final ref = FirebaseDatabase.instance.ref('usernames/$username');
-
-  final result = await ref.runTransaction((current) {
-    // لو كان الاسم محجوزاً لي أنا أصلاً (محاولة سابقة انقطعت) نعتبره حجزاً ناجحاً
-    if (current == uid) return Transaction.success(uid);
-    if (current != null) return Transaction.abort();
-    return Transaction.success(uid);
-  });
-
-  return result.committed;
+  final owner = await findUidByUsername(raw);
+  return owner == null || owner == uid;
 }
 
-// يتحقق مما إذا كان الاسم متاحاً قبل الحجز (للعرض الفوري فقط)
+// يتحقق مما إذا كان الاسم متاحاً قبل الحفظ (للعرض الفوري فقط)
 Future<bool> isUsernameAvailable(String raw) async {
-  final username = raw.trim().toLowerCase();
-  final snap = await FirebaseDatabase.instance.ref('usernames/$username').get();
-  return !snap.exists;
+  return (await findUidByUsername(raw)) == null;
 }

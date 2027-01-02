@@ -1,5 +1,6 @@
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_database/firebase_database.dart';
+import '../chat_api/account_api.dart' show deleteAccountOnServer;
 import '../data/local_store.dart';
 import 'package:flutter/material.dart';
 import 'motion.dart';
@@ -1058,6 +1059,9 @@ class _DeleteAccountScreenState extends State<DeleteAccountScreen> {
       if (user == null) return;
       final uid = user.uid;
       final db = FirebaseDatabase.instance;
+
+      // 0) الخادم أولاً: بيانات الحساب في Postgres، فإن فشل لا تُحذف بقية البيانات
+      if (!await deleteAccountOnServer()) throw Exception('تعذّر حذف الحساب من الخادم');
 
       // 1) نقرأ الاسم قبل حذف الملف الشخصي لتحرير حجزه
       final userSnap = await db.ref('users/$uid').get();

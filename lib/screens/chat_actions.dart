@@ -6,14 +6,13 @@ import 'package:flutter/material.dart';
 import 'social_actions.dart';
 import 'chat_server_sync.dart';
 
-// مسح السجل يخصّ حسابي فقط: أسجّل وقت المسح في chat_cleared/<me>/<chatId>
+// مسح السجل يخصّ حسابي فقط: يُسجَّل وقت المسح في الخادم، ثم تُعاد تحميل الرسائل
 // فتُخفى الرسائل الأقدم منه عندي. لا يحذف شيئاً من عند الطرف الآخر.
-Future<void> clearChatHistoryForMe(String chatId) {
+Future<void> clearChatHistoryForMe(String chatId) async {
   final me = currentUserId()!;
-  syncChatClearToServer(chatId, me);
-  return FirebaseDatabase.instance
-      .ref('chat_cleared/$me/$chatId')
-      .set(ServerValue.timestamp);
+  await syncChatClearToServer(chatId, me);
+  chatClearedNotice.value = null;
+  chatClearedNotice.value = chatId;
 }
 
 /// قائمة إجراءات المحادثة: كل إجراء مع شرح أثره، ولا ينفّذ شيئاً قبل التأكيد

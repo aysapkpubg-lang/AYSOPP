@@ -9,6 +9,8 @@ import 'package:flutter/services.dart';
 
 import 'message_cleanup.dart';
 import 'message_pins.dart';
+import '../chat_api/chat_stream.dart';
+import '../chat_api/saved_api.dart';
 
 const Color _starColor = Color(0xFFFFC233);
 
@@ -65,12 +67,36 @@ class SavedMessagesScreen extends StatefulWidget {
 class _SavedMessagesScreenState extends State<SavedMessagesScreen> {
   final String _uid = FirebaseAuth.instance.currentUser?.uid ?? '';
   StreamSubscription<DatabaseEvent>? _sub;
+  StreamSubscription<Map<String, dynamic>>? _srvSub;
+  // محفوظات الجروب من Firebase، ومحفوظات الخاص من الخادم، تُدمجان في قائمة واحدة
+  List<Map<String, dynamic>> _fbItems = [];
+  List<Map<String, dynamic>> _srvItems = [];
   List<Map<String, dynamic>> _items = [];
   bool _loaded = false;
+
+  void _mergeItems() {
+    final out = [..._fbItems, ..._srvItems];
+    int timeOf(Map<String, dynamic> m) =>
+        m['time'] is int ? m['time'] as int : DateTime.now().millisecondsSinceEpoch;
+    out.sort((a, b) => timeOf(b).compareTo(timeOf(a)));
+    if (mounted) {
+      setState(() {
+        _items = out;
+        _loaded = true;
+      });
+    }
+  }
+
+  Future<void> _loadServerSaved() async {
+    _srvItems = await fetchMySavedPrivate();
+    _mergeItems();
+  }
 
   @override
   void initState() {
     super.initState();
+    _loadServerSaved();
+    _srvSub = ChatStream.savedEvents.listen((_) => _loadServerSaved());
     _sub = savedRefFor(_uid).onSaved.listen((e) {
       final v = e.snapshot.value;
       final out = <Map<String, dynamic>>[];
@@ -84,12 +110,8 @@ class _SavedMessagesScreenState extends State<SavedMessagesScreen> {
       int timeOf(Map<String, dynamic> m) =>
           m['time'] is int ? m['time'] as int : DateTime.now().millisecondsSinceEpoch;
       out.sort((a, b) => timeOf(b).compareTo(timeOf(a)));
-      if (mounted) {
-        setState(() {
-          _items = out;
-          _loaded = true;
-        });
-      }
+      _fbItems = out;
+      _mergeItems();
     }, onError: (_) {
       if (mounted) setState(() => _loaded = true);
     });
@@ -98,13 +120,20 @@ class _SavedMessagesScreenState extends State<SavedMessagesScreen> {
   @override
   void dispose() {
     _sub?.cancel();
+    _srvSub?.cancel();
     super.dispose();
   }
 
   Future<void> _unsave(Map<String, dynamic> m) async {
     final messenger = ScaffoldMessenger.of(context);
     try {
-      await savedRefFor(_uid).child(m['id'] as String).remove();
+      if (m['group'] == true) {
+        await savedRefFor(_uid).child(m['id'] as String).remove();
+      } else {
+        await deleteSavedPrivate(m['id'] as String);
+        await _loadServerSaved();
+      }
+
     } catch (_) {
       messenger.showSnackBar(const SnackBar(content: Text('تعذّر الإزالة')));
     }

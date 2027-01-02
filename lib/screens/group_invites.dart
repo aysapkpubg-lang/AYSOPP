@@ -1,3 +1,4 @@
+import '../chat_api/users_api.dart';
 import 'dart:async';
 
 import 'package:firebase_auth/firebase_auth.dart';
@@ -112,8 +113,7 @@ Future<void> showInviteDialog(BuildContext context, String gid) async {
   }
 
   final username = name.trim().replaceFirst('@', '').toLowerCase();
-  final uid = (await FirebaseDatabase.instance.ref('usernames/$username').get())
-      .value;
+  final uid = await findUidByUsername(username);
   if (uid is! String || uid.isEmpty) {
     snack('لا يوجد مستخدم بهذا الاسم');
     return;

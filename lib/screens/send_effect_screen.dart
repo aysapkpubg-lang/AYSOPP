@@ -4,6 +4,7 @@ import 'package:firebase_database/firebase_database.dart';
 import '../data/local_store.dart';
 import 'package:flutter/material.dart';
 import 'premium_send_effect.dart';
+import '../chat_api/bubble_api.dart';
 
 /// شاشة تأثير الإرسال: يفعّله المستخدم أو يعطّله لرسائله.
 /// الافتراضي مفعّل، ويُكتب false فقط عند التعطيل (users/<uid>/sendEffect).
@@ -62,6 +63,7 @@ class SendEffectScreen extends StatelessWidget {
                             ? null
                             : (v) async {
                                 try {
+                                  await setSendEffectOnServer(v);
                                   if (v) {
                                     await ref.remove();
                                   } else {

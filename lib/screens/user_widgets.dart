@@ -9,6 +9,7 @@ import 'profile_preview.dart';
 import 'name_colors.dart';
 import '../data/app_database.dart';
 import '../data/local_store.dart';
+import '../chat_api/badge_cache.dart';
 
 /// بيانات مستخدم مبسّطة تُقرأ من users/uid
 class UserInfo {
@@ -57,8 +58,8 @@ class UserInfo {
       uid: uid,
       name: '${m['name'] ?? ''}'.trim(),
       username: '${m['username'] ?? ''}'.trim(),
-      verified: m['isVerified'] == true,
-      goldVerified: m['goldVerified'] == true,
+      verified: cachedBadges(uid)?.isVerified ?? (m['isVerified'] == true),
+      goldVerified: cachedBadges(uid)?.goldVerified ?? (m['goldVerified'] == true),
       tier: rawTier is num ? rawTier.toInt() : 0,
       badgeHidden: m['badgeHidden'] == true,
       banner: banner,
@@ -128,7 +129,9 @@ class _UserEntry {
   // الصورة مفكوكة الترميز مرة واحدة فقط عند تغيّرها، لتبقى نفس المرجع بين التحديثات
   ImageProvider? _avatarImage;
 
-  _UserEntry(this.uid);
+  _UserEntry(this.uid) {
+    badgeVersion.addListener(_emit);
+  }
 
   String? _avatarB64;
   // هل وصلت الصورة من الخادم (أو كاش Firebase) في هذه الجلسة؟
@@ -174,6 +177,7 @@ class _UserEntry {
 
   void acquire() {
     _refs++;
+    if (_refs == 1) fetchBadges([uid]);
     _idle?.cancel();
     _idle = null;
     if (!_cacheTried) {

@@ -92,3 +92,77 @@ Future<String?> fetchGroupIdByCode(String code) async {
     return null;
   }
 }
+
+/// يضيف عضواً للجروب على الخادم (قبول طلب الانضمام). يعيد true عند النجاح
+Future<bool> addMemberOnServer(String gid, String uid) async {
+  try {
+    final res = await http
+        .post(Uri.parse('$chatApiBase/api/group/$gid/members/$uid'), headers: await pmAuthHeaders())
+        .timeout(const Duration(seconds: 15));
+    return res.statusCode == 200;
+  } catch (_) {
+    return false;
+  }
+}
+
+/// يزيل عضواً من الجروب على الخادم. يعيد true عند النجاح
+Future<bool> removeMemberOnServer(String gid, String uid) async {
+  try {
+    final res = await http
+        .delete(Uri.parse('$chatApiBase/api/group/$gid/members/$uid'), headers: await pmAuthHeaders())
+        .timeout(const Duration(seconds: 15));
+    return res.statusCode == 200;
+  } catch (_) {
+    return false;
+  }
+}
+
+/// يغيّر دور عضو ('admin' أو 'member') على الخادم. يعيد true عند النجاح
+Future<bool> setMemberRoleOnServer(String gid, String uid, String role) async {
+  try {
+    final headers = {...await pmAuthHeaders(), 'Content-Type': 'application/json'};
+    final res = await http
+        .patch(Uri.parse('$chatApiBase/api/group/$gid/members/$uid/role'),
+            headers: headers, body: jsonEncode({'role': role}))
+        .timeout(const Duration(seconds: 15));
+    return res.statusCode == 200;
+  } catch (_) {
+    return false;
+  }
+}
+
+/// يحظر عضواً من الجروب على الخادم، فلا يستطيع الكتابة ولا الانضمام. يعيد true عند النجاح
+Future<bool> banMemberOnServer(String gid, String uid) async {
+  try {
+    final res = await http
+        .post(Uri.parse('$chatApiBase/api/group/$gid/ban/$uid'), headers: await pmAuthHeaders())
+        .timeout(const Duration(seconds: 15));
+    return res.statusCode == 200;
+  } catch (_) {
+    return false;
+  }
+}
+
+/// يرفع الحظر عن عضو على الخادم. يعيد true عند النجاح
+Future<bool> unbanMemberOnServer(String gid, String uid) async {
+  try {
+    final res = await http
+        .delete(Uri.parse('$chatApiBase/api/group/$gid/ban/$uid'), headers: await pmAuthHeaders())
+        .timeout(const Duration(seconds: 15));
+    return res.statusCode == 200;
+  } catch (_) {
+    return false;
+  }
+}
+
+/// يحذف الجروب من الخادم مع رسائله وأعضائه (المالك فقط). يعيد true عند النجاح
+Future<bool> deleteGroupOnServer(String gid) async {
+  try {
+    final res = await http
+        .delete(Uri.parse('$chatApiBase/api/group/$gid'), headers: await pmAuthHeaders())
+        .timeout(const Duration(seconds: 20));
+    return res.statusCode == 200;
+  } catch (_) {
+    return false;
+  }
+}

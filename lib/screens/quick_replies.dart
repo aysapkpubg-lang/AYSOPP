@@ -1,4 +1,4 @@
-import 'package:firebase_database/firebase_database.dart';
+import '../chat_api/quick_replies_api.dart';
 import '../data/local_store.dart';
 import 'package:flutter/material.dart';
 
@@ -8,9 +8,18 @@ const int kMaxQuickReplies = 30;
 /// أقصى طول للعبارة الواحدة
 const int kMaxQuickReplyLength = 500;
 
-/// الردود السريعة شخصية: تُحفظ في حساب المستخدم فقط وتظهر على كل أجهزته
-DatabaseReference quickRepliesRef(String uid) =>
-    FirebaseDatabase.instance.ref('user_quick_replies/$uid');
+/// الردود السريعة محفوظة على الخادم لكل مستخدم. نعيد التحميل عند كل تغيير
+final ValueNotifier<int> quickRepliesVersion = ValueNotifier<int>(0);
+int _cachedFor = -1;
+Future<List<Map<String, dynamic>>?>? _cached;
+Future<List<Map<String, dynamic>>?> quickRepliesFuture() {
+  if (_cached == null || _cachedFor != quickRepliesVersion.value) {
+    _cachedFor = quickRepliesVersion.value;
+    _cached = fetchQuickReplies();
+  }
+  return _cached!;
+}
+
 
 class QuickReply {
   final String id;
@@ -20,50 +29,37 @@ class QuickReply {
   const QuickReply({required this.id, required this.text, required this.time});
 }
 
-/// يحوّل بيانات قاعدة البيانات إلى قائمة مرتبة حسب وقت الإضافة
+/// يحوّل ردود الخادم إلى قائمة مرتبة حسب وقت الإضافة
 List<QuickReply> quickRepliesFrom(Object? v) {
-  if (v is! Map) return <QuickReply>[];
+  if (v is! List) return <QuickReply>[];
   final out = <QuickReply>[];
-  v.forEach((key, val) {
-    if (val is Map && val['text'] is String) {
-      final t = (val['text'] as String).trim();
-      if (t.isEmpty) return;
+  for (final e in v) {
+    if (e is Map && e['text'] is String) {
+      final t = (e['text'] as String).trim();
+      if (t.isEmpty) continue;
       out.add(QuickReply(
-        id: '$key',
+        id: '${e['id']}',
         text: t,
-        time: val['time'] is int ? val['time'] as int : 0,
+        time: e['time'] is num ? (e['time'] as num).toInt() : 0,
       ));
     }
-  });
+  }
   out.sort((a, b) => a.time.compareTo(b.time));
   return out;
 }
 
-/// يحفظ عبارة جديدة أو يعدّل نص عبارة موجودة. يعيد false عند الفشل أو عند تجاوز الحد
+/// يحفظ عبارة جديدة أو يعدّل نص عبارة موجودة عبر الخادم. يعيد false عند الفشل أو تجاوز الحد
 Future<bool> saveQuickReply(String uid, String text, {String? id}) async {
   final t = text.trim();
   if (uid.isEmpty || t.isEmpty || t.length > kMaxQuickReplyLength) return false;
-  try {
-    if (id == null) {
-      await quickRepliesRef(uid).push().set({
-        'text': t,
-        'time': ServerValue.timestamp,
-      });
-    } else {
-      await quickRepliesRef(uid).child(id).update({'text': t});
-    }
-    return true;
-  } catch (_) {
-    return false;
-  }
+  final ok = await saveQuickReplyApi(t, id: id);
+  quickRepliesVersion.value++;
+  return ok;
 }
 
 Future<void> deleteQuickReply(String uid, String id) async {
-  try {
-    await quickRepliesRef(uid).child(id).remove();
-  } catch (_) {
-    // نتجاهل الخطأ، والعبارة ستبقى في القائمة إن لم تُحذف
-  }
+  await deleteQuickReplyApi(id);
+  quickRepliesVersion.value++;
 }
 
 /// يدرج العبارة في حقل الكتابة عند مؤشر الكتابة (أو في النهاية)، ثم يعيد المؤشر بعدها
@@ -104,6 +100,7 @@ Future<String?> showQuickRepliesSheet(
   required String uid,
   String currentDraft = '',
 }) {
+  quickRepliesVersion.value++;
   return showModalBottomSheet<String>(
     context: context,
     isScrollControlled: true,
@@ -187,10 +184,12 @@ class _QuickRepliesSheet extends StatelessWidget {
       initialChildSize: 0.6,
       minChildSize: 0.4,
       maxChildSize: 0.92,
-      builder: (ctx, scroll) => StreamBuilder<DatabaseEvent>(
-        stream: quickRepliesRef(uid).onSaved,
+      builder: (ctx, scroll) => ValueListenableBuilder<int>(
+        valueListenable: quickRepliesVersion,
+        builder: (ctx, _, __) => FutureBuilder<List<Map<String, dynamic>>?>(
+        future: quickRepliesFuture(),
         builder: (ctx, snap) {
-          final list = quickRepliesFrom(snap.data?.snapshot.value);
+          final list = quickRepliesFrom(snap.data);
           return Column(
             children: [
               // مقبض السحب
@@ -330,6 +329,7 @@ class _QuickRepliesSheet extends StatelessWidget {
             ],
           );
         },
+      ),
       ),
     );
   }

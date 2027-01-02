@@ -9,6 +9,8 @@ import 'package:flutter/material.dart';
 
 import '../chat_api/server_auth.dart' show chatApiBase;
 import '../chat_api/chat_stream.dart';
+import '../chat_api/chat_list.dart' show fetchServerChats;
+import '../chat_api/server_time.dart' show fetchServerOffset;
 import 'pm_chat.dart' show pmAuthHeaders;
 
 /// مدة بقاء الرسائل والإشعارات والبلاغات والملاحظات قبل حذفها تلقائياً (71 ساعة من وقت الإرسال في الخادم)
@@ -19,18 +21,21 @@ class ServerClock {
   ServerClock._();
 
   static int offset = 0;
-  static StreamSubscription<DatabaseEvent>? _sub;
+  static bool _started = false;
 
   static int now() => DateTime.now().millisecondsSinceEpoch + offset;
 
+  /// يحسب فرق الساعة من الخادم عند البدء، ثم كل 10 دقائق
   static void start() {
-    _sub ??= FirebaseDatabase.instance
-        .ref('.info/serverTimeOffset')
-        .onSaved
-        .listen((e) {
-      final v = e.snapshot.value;
-      if (v is num) offset = v.toInt();
-    }, onError: (_) {});
+    if (_started) return;
+    _started = true;
+    _refresh();
+    Timer.periodic(const Duration(minutes: 10), (_) => _refresh());
+  }
+
+  static Future<void> _refresh() async {
+    final o = await fetchServerOffset();
+    if (o != null) offset = o;
   }
 }
 
@@ -50,17 +55,12 @@ class Unread {
   static StreamSubscription<DatabaseEvent>? _chatsSub;
   static StreamSubscription<DatabaseEvent>? _groupsSub;
   static StreamSubscription<DatabaseEvent>? _readsSub;
-  static StreamSubscription<DatabaseEvent>? _clearedSub;
-  // محادثات علّمها المستخدم كغير مقروءة يدوياً
-  static StreamSubscription<DatabaseEvent>? _markedSub;
   static Set<String> _marked = {};
   static final Map<String, StreamSubscription<DatabaseEvent>> _msgSubs = {};
   // أوقات الرسائل غير المقروءة لكل محادثة خاصة، لأن مسح السجل يغيّر العدد دون رسالة جديدة
   static final Map<String, List<int>> _privateTimes = {};
   static final Map<String, List<int>> _groupTimes = {};
   static Map<String, int> _reads = {};
-  // وقت آخر مسح لسجل كل محادثة خاصة عندي
-  static Map<String, int> _cleared = {};
   static Set<String> _groupIds = {};
   static bool _readsLoaded = false;
   static final Set<String> _markerRequested = {};
@@ -78,13 +78,11 @@ class Unread {
     ServerClock.start();
     final db = FirebaseDatabase.instance;
 
-    _pollTimer ??= Timer.periodic(const Duration(seconds: 10), (_) => _pollPrivate());
+    _pollTimer ??= Timer.periodic(const Duration(seconds: 10), (_) => _loadPrivateList());
     ChatStream.start();
-    _sseSub ??= ChatStream.events.listen((_) => _pollPrivate());
-    _chatsSub = db.ref('user_chats/$uid').onSaved.listen((e) {
-      final raw = e.snapshot.value;
-      _sync('c', raw is Map ? raw.keys.map((k) => '$k').toSet() : <String>{});
-    }, onError: (_) {});
+    _sseSub ??= ChatStream.events.listen((_) => _loadPrivateList());
+    // قائمة الدردشات الخاصة وعلاماتها من الخادم
+    _loadPrivateList();
 
     _groupsSub = db.ref('user_groups/$uid').onSaved.listen((e) {
       final raw = e.snapshot.value;
@@ -92,26 +90,6 @@ class Unread {
           raw is Map ? raw.keys.map((k) => '$k').toSet() : <String>{};
       _sync('g', _groupIds);
       _initMarkers();
-    }, onError: (_) {});
-
-    _markedSub = db.ref('chat_marked_unread/$uid').onSaved.listen((e) {
-      final raw = e.snapshot.value;
-      _marked = raw is Map
-          ? {for (final en in raw.entries) if (en.value == true) '${en.key}'}
-          : <String>{};
-      _publish();
-    }, onError: (_) {});
-
-    // وقت آخر قراءة لكل جروب
-    _clearedSub = db.ref('chat_cleared/$uid').onSaved.listen((e) {
-      final raw = e.snapshot.value;
-      _cleared = raw is Map
-          ? {
-              for (final en in raw.entries)
-                '${en.key}': en.value is int ? en.value as int : 0,
-            }
-          : <String, int>{};
-      _publish();
     }, onError: (_) {});
 
     // وقت آخر قراءة لكل جروب
@@ -133,9 +111,7 @@ class Unread {
     _chatsSub?.cancel();
     _groupsSub?.cancel();
     _readsSub?.cancel();
-    _clearedSub?.cancel();
-    _markedSub?.cancel();
-    _chatsSub = _groupsSub = _readsSub = _clearedSub = _markedSub = null;
+    _chatsSub = _groupsSub = _readsSub = null;
     _marked = {};
     for (final s in _msgSubs.values) {
       s.cancel();
@@ -144,7 +120,6 @@ class Unread {
     _privateTimes.clear();
     _groupTimes.clear();
     _reads = {};
-    _cleared = {};
     _groupIds = {};
     _readsLoaded = false;
     _markerRequested.clear();
@@ -178,6 +153,23 @@ class Unread {
         .ref('group_reads/$uid/$gid')
         .set(ServerValue.timestamp)
         .catchError((_) {});
+  }
+
+  /// يجلب قائمة دردشاتي الخاصة وعلامة "غير مقروء" من الخادم، ثم يحدّث العدّادات
+  static Future<void> _loadPrivateList() async {
+    final uid = _uid;
+    if (uid == null) return;
+    final list = await fetchServerChats();
+    if (list == null || _uid != uid) return;
+    final ids = <String>{};
+    final marked = <String>{};
+    for (final c in list) {
+      final id = '${c['chatId']}';
+      ids.add(id);
+      if (c['marked'] == true) marked.add(id);
+    }
+    _marked = marked;
+    _sync('c', ids);
   }
 
   static void _sync(String kind, Set<String> ids) {

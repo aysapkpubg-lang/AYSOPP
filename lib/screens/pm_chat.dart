@@ -23,8 +23,6 @@ String pmMyUid() => currentUserId()!;
 String pmChatId(String a, String b) =>
     a.compareTo(b) < 0 ? '${a}_$b' : '${b}_$a';
 
-DatabaseReference pmUserChatsRef(String uid) =>
-    FirebaseDatabase.instance.ref('pm_user_chats/$uid');
 
 /// ترويسات الطلب: توكن Firebase الحالي
 Future<Map<String, String>> pmAuthHeaders() async {

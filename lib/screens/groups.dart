@@ -211,8 +211,10 @@ Future<void> cancelJoinRequest(String gid) {
 }
 
 /// قبول طلب انضمام: يصبح صاحبه عضواً ويُحذف الطلب
-Future<void> approveJoinRequest(String gid, String uid) {
-  return FirebaseDatabase.instance.ref().update({
+Future<void> approveJoinRequest(String gid, String uid) async {
+  // الخادم يحدد من يستطيع الكتابة في الجروب، فيُنفَّذ أولاً
+  if (!await addMemberOnServer(gid, uid)) throw Exception('تعذّر قبول العضو على الخادم');
+  await FirebaseDatabase.instance.ref().update({
     'group_members/$gid/$uid': {
       'role': 'member',
       'joinedAt': ServerValue.timestamp,
@@ -256,16 +258,18 @@ Future<void> setGroupPrivate(String gid, bool isPrivate) async {
 }
 
 /// إزالة عضو من الجروب ومن قائمة «جروباته»
-Future<void> removeMember(String gid, String uid) {
-  return FirebaseDatabase.instance.ref().update({
+Future<void> removeMember(String gid, String uid) async {
+  if (!await removeMemberOnServer(gid, uid)) throw Exception('تعذّر إزالة العضو من الخادم');
+  await FirebaseDatabase.instance.ref().update({
     'group_members/$gid/$uid': null,
     'user_groups/$uid/$gid': null,
   });
 }
 
 /// تغيير دور عضو: 'admin' للمشرف أو 'member' لعضو عادي
-Future<void> setMemberRole(String gid, String uid, String role) {
-  return FirebaseDatabase.instance
+Future<void> setMemberRole(String gid, String uid, String role) async {
+  if (!await setMemberRoleOnServer(gid, uid, role)) throw Exception('تعذّر تغيير الدور على الخادم');
+  await FirebaseDatabase.instance
       .ref('group_members/$gid/$uid/role')
       .set(role);
 }
@@ -304,6 +308,8 @@ Future<void> deleteGroup(String gid) async {
   if (group.pinned) {
     throw 'هذا الجروب مثبّت من الإدارة ولا يمكن حذفه';
   }
+  // الخادم أولاً: يحذف الرسائل والأعضاء، فإن فشل لا تُحذف بيانات الواجهة
+  if (!await deleteGroupOnServer(gid)) throw 'تعذر حذف الجروب من الخادم';
   final members = (await db.ref('group_members/$gid').get()).value;
   final hasIndex = group.code.isNotEmpty &&
       (await db.ref('group_codes/${group.code}').get()).value == gid;

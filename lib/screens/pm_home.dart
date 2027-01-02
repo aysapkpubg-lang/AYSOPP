@@ -1,3 +1,4 @@
+import '../chat_api/users_api.dart';
 import 'package:firebase_database/firebase_database.dart';
 import '../data/local_store.dart';
 import 'package:flutter/material.dart';
@@ -23,8 +24,7 @@ class PmHomeView extends StatelessWidget {
     final messenger = ScaffoldMessenger.of(context);
     final me = pmMyUid();
     try {
-      final snap = await FirebaseDatabase.instance.ref('usernames/$name').get();
-      final uid = snap.value;
+      final uid = await findUidByUsername(name);
       if (uid is! String || uid.isEmpty) {
         messenger.showSnackBar(
             const SnackBar(content: Text('لم يتم العثور على هذا المستخدم')));

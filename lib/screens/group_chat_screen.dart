@@ -5,7 +5,6 @@ import 'dart:math' as math;
 import 'package:firebase_auth/firebase_auth.dart';
 import 'message_flash.dart';
 import 'outbox_status.dart';
-import 'push.dart';
 import 'group_server_sync.dart';
 import 'streaks.dart';
 import 'package:firebase_database/firebase_database.dart';
@@ -1083,8 +1082,7 @@ class _GroupChatScreenState extends State<GroupChatScreen> {
     item['pendingState'] = 'sent';
     if (mounted) setState(() {});
     unlockAchievement('first_message');
-    Push.notifyGroup(widget.groupId, id);
-    // تتبع الإحصائيات: عدّاد الرسائل ونشطو اليوم
+        // تتبع الإحصائيات: عدّاد الرسائل ونشطو اليوم
     recordGroupMessage(widget.groupId, _myUid);
     // الستريك: يُسجَّل فقط إن فعّله المطور لهذا الجروب
     recordStreakMessage(chatId: widget.groupId, myUid: _myUid);

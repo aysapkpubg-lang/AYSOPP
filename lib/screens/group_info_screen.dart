@@ -1,6 +1,7 @@
 import 'package:firebase_auth/firebase_auth.dart';
 import '../chat_api/current_user.dart';
 import 'package:firebase_database/firebase_database.dart';
+import '../chat_api/groups_api.dart' show banMemberOnServer, unbanMemberOnServer;
 import '../data/local_store.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -150,6 +151,8 @@ class _GroupInfoScreenState extends State<GroupInfoScreen> {
       return;
     }
     await _run(() async {
+      // الخادم يمنع الكتابة والانضمام، فيُنفَّذ أولاً
+      if (!await banMemberOnServer(widget.groupId, uid)) throw Exception('تعذّر حظر العضو على الخادم');
       await _db.ref().update({
         'group_banned/${widget.groupId}/$uid': true,
         'group_members/${widget.groupId}/$uid': null,
@@ -161,6 +164,7 @@ class _GroupInfoScreenState extends State<GroupInfoScreen> {
 
   Future<void> _unban(String uid) async {
     await _run(() async {
+      if (!await unbanMemberOnServer(widget.groupId, uid)) throw Exception('تعذّر رفع الحظر على الخادم');
       await _db.ref('group_banned/${widget.groupId}/$uid').remove();
       await logGroupAction(widget.groupId, action: 'unban', target: uid);
     });

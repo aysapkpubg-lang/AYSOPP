@@ -28,7 +28,11 @@ import '../chat_api/typing_api.dart';
 import '../chat_api/reactions_api.dart';
 import '../chat_api/pins_api.dart';
 import '../chat_api/blocks_api.dart';
+import '../chat_api/bubble_api.dart';
+import '../chat_api/saved_api.dart';
 import 'chat_server_sync.dart';
+import '../chat_api/server_time.dart' show fetchServerOffset;
+import '../chat_api/chat_drafts.dart' show fetchServerChatDrafts;
 import 'verified_bubble.dart';
 import 'premium_send_effect.dart';
 import 'message_cleanup.dart';
@@ -44,7 +48,6 @@ import 'message_pins.dart';
 import 'saved_messages.dart';
 import 'drafts.dart';
 import 'chat_actions.dart';
-import 'push.dart';
 import 'quick_replies.dart';
 import 'translation.dart';
 import 'message_requests.dart';
@@ -70,8 +73,6 @@ class _ChatScreenState extends State<ChatScreen> {
   // معرّف ثابت للمحادثة بين الطرفين
   late final String _chatId = ([_myUid, widget.otherUid]..sort()).join('_');
 
-  late final DatabaseReference _messagesRef =
-      FirebaseDatabase.instance.ref('chats/$_chatId/messages');
   // حالة التواجد للطرف الآخر (مشغول/بعيد)
   late final Stream<UserStatus> _otherStatusStream =
       watchUserStatus(widget.otherUid);
@@ -88,10 +89,7 @@ class _ChatScreenState extends State<ChatScreen> {
   int _msgLimit = 100;
   bool _loadingOlder = false;
   bool _noMoreOlder = false;
-  // وقت آخر مسح للسجل عندي (الرسائل الأقدم منه مخفية عندي فقط)
-  int _clearedAt = 0;
-  StreamSubscription<DatabaseEvent>? _clearedSub;
-  StreamSubscription<DatabaseEvent>? _offsetSub;
+  void Function()? _clearedListener;
   Timer? _typingTimer;
   Timer? _expiryTimer;
   List<Map<String, dynamic>> _messages = [];
@@ -172,17 +170,15 @@ class _ChatScreenState extends State<ChatScreen> {
 
   // الرسائل المحفوظة بنجمة (معرّفات فقط، لعرض النجمة وحالة الخيار)
   Set<String> _savedIds = {};
-  StreamSubscription<DatabaseEvent>? _savedSub;
+  StreamSubscription<Map<String, dynamic>>? _savedSub;
 
   Future<void> _toggleSave(Map<String, dynamic> m) async {
     final id = m['id'] as String;
-    final err = await setSavedMessage(
-      uid: _myUid,
-      message: m,
-      saved: !_savedIds.contains(id),
-      isGroup: false,
-      srcId: _chatId,
+    final err = await setSavedPrivate(
+      msgId: id,
+      chatId: _chatId,
       srcName: widget.otherName,
+      saved: !_savedIds.contains(id),
     );
     if (err != null) _showMessage(err);
   }
@@ -208,8 +204,9 @@ class _ChatScreenState extends State<ChatScreen> {
   // مظهر فقاعة كل طرف (null = لم يختر)
   String? _meStyle;
   String? _otherStyle;
-  StreamSubscription<DatabaseEvent>? _meStyleSub;
-  StreamSubscription<DatabaseEvent>? _otherStyleSub;
+  bool _meEffect = true;
+  bool _otherEffect = true;
+  StreamSubscription<Map<String, dynamic>>? _meStyleSub;
   // حظر الأدمن لي من المراسلة الخاصة (لا ينطبق على الأدمن)
   bool _dmBanned = false;
   StreamSubscription<UserBans>? _banSub;
@@ -278,9 +275,6 @@ class _ChatScreenState extends State<ChatScreen> {
     final id = ++_renderId;
     final out = <Map<String, dynamic>>[];
     for (final raw in _rawMessages) {
-      // الرسائل الأقدم من آخر مسح للسجل عندي مخفية
-      final t = raw['time'];
-      if (t is int && t <= _clearedAt) continue;
       final m = Map<String, dynamic>.from(raw);
       if (m['c'] != null) {
         // رسالة قديمة كانت مشفّرة ولا يمكن عرضها بعد إلغاء التشفير
@@ -350,20 +344,22 @@ class _ChatScreenState extends State<ChatScreen> {
       if (mounted) setState(() => _otherVerified = isAnyVerified(e.snapshot.value));
     }, onError: (_) {});
     // مظهر فقاعة الطرفين
-    _meStyleSub = FirebaseDatabase.instance
-        .ref('user_bubble_style/$_myUid')
-        .onSaved
-        .listen((e) {
-      final v = e.snapshot.value;
-      if (mounted) setState(() => _meStyle = v is String ? v : null);
-    }, onError: (_) {});
-    _otherStyleSub = FirebaseDatabase.instance
-        .ref('user_bubble_style/${widget.otherUid}')
-        .onSaved
-        .listen((e) {
-      final v = e.snapshot.value;
-      if (mounted) setState(() => _otherStyle = v is String ? v : null);
-    }, onError: (_) {});
+    // أنماط الفقاعات تُحمَّل من الخادم، ويُعاد تحميلها عند تغيير نمطي
+    void loadBubbleStyles() {
+      fetchBubbleStyles(widget.otherUid).then((s) {
+        if (!mounted) return;
+        setState(() {
+          _meStyle = s.me;
+          _otherStyle = s.other;
+          _meEffect = s.meEffect;
+          _otherEffect = s.otherEffect;
+        });
+      });
+    }
+    loadBubbleStyles();
+    _meStyleSub = ChatStream.bubbleEvents.listen((e) {
+      if (e['uid'] == _myUid) loadBubbleStyles();
+    });
     _typingSub = ChatStream.typingEvents.listen((e) {
       if (!mounted) return;
       if (e['from'] != widget.otherUid || e['chatId'] != _chatId) return;
@@ -378,12 +374,9 @@ class _ChatScreenState extends State<ChatScreen> {
       }
     });
 
-    _offsetSub = FirebaseDatabase.instance
-        .ref('.info/serverTimeOffset')
-        .onSaved
-        .listen((event) {
-      final v = event.snapshot.value;
-      if (v is num) _serverOffset = v.toInt();
+    // فرق الساعة من الخادم، يُحسب مرة عند الفتح
+    fetchServerOffset().then((o) {
+      if (o != null && mounted) _serverOffset = o;
     });
 
     // تحديث عدّاد الوقت المتبقي وحذف المنتهي كل دقيقة
@@ -418,24 +411,25 @@ class _ChatScreenState extends State<ChatScreen> {
 
     // الرسائل المثبتة في الدردشة
     // استعادة المسودة المحفوظة لهذه المحادثة (مرة واحدة عند الفتح)
-    _draftSub = FirebaseDatabase.instance
-        .ref('drafts/$_myUid/$_chatId')
-        .onSaved
-        .listen((e) {
-      if (_draftRestored) return;
+    // استعادة المسودة المحفوظة على الخادم لهذه المحادثة (مرة واحدة عند الفتح)
+    fetchServerChatDrafts().then((drafts) {
+      if (!mounted || _draftRestored) return;
       _draftRestored = true;
-      final v = e.snapshot.value;
-      if (v is Map && v['text'] is String && _controller.text.isEmpty) {
-        _controller.text = v['text'] as String;
-        _controller.selection =
-            TextSelection.collapsed(offset: _controller.text.length);
+      final t = drafts?[_chatId];
+      if (t != null && t.isNotEmpty && _controller.text.isEmpty) {
+        _controller.text = t;
+        _controller.selection = TextSelection.collapsed(offset: _controller.text.length);
       }
-    }, onError: (_) {});
-    _savedSub = savedRefFor(_myUid).onSaved.listen((e) {
-      final v = e.snapshot.value;
-      final ids = v is Map ? v.keys.map((k) => k.toString()).toSet() : <String>{};
-      if (mounted) setState(() => _savedIds = ids);
-    }, onError: (_) {});
+    });
+    // المحفوظات الخاصة تُحمَّل من الخادم، وتُعاد قراءتها عند أي تغيير
+    void loadSavedIds() {
+      fetchMySavedPrivate().then((list) {
+        if (!mounted) return;
+        setState(() => _savedIds = list.map((m) => m['id'].toString()).toSet());
+      });
+    }
+    loadSavedIds();
+    _savedSub = ChatStream.savedEvents.listen((_) => loadSavedIds());
     // التثبيتات تُحمَّل من الخادم، وتُعاد قراءتها عند أي تغيير
     void loadPins() {
       fetchChatPins(widget.otherUid).then((list) {
@@ -452,20 +446,16 @@ class _ChatScreenState extends State<ChatScreen> {
     _subscribeMessages();
 
     // فتح المحادثة يزيل علامة «غير مقروءة» التي وضعها المستخدم
-    FirebaseDatabase.instance
-        .ref('chat_marked_unread/$_myUid/$_chatId')
-        .remove()
-        .catchError((_) {});
     syncChatMarkToServer(_chatId, _myUid, false);
 
-    _clearedSub = FirebaseDatabase.instance
-        .ref('chat_cleared/$_myUid/$_chatId')
-        .onSaved
-        .listen((e) {
-      final v = e.snapshot.value;
-      _clearedAt = v is num ? v.toInt() : 0;
-      _render();
-    }, onError: (_) {});
+    // مسح السجل من شاشة الإجراءات: نفرّغ الرسائل ونعيد تحميلها من الخادم
+    _clearedListener = () {
+      if (!mounted || chatClearedNotice.value != _chatId) return;
+      _rawMessages = [];
+      _fromCache = false;
+      _fetchServerMessages().then(_applyServerRows).catchError((_) {});
+    };
+    chatClearedNotice.addListener(_clearedListener!);
   }
 
   void _subscribeMessages() {
@@ -505,11 +495,7 @@ class _ChatScreenState extends State<ChatScreen> {
   Future<void> _cacheMessages(List<Map<String, dynamic>> list) async {
     try {
       // القائمة كاملة فقط إذا كنا متصلين وأقل من الحد المطلوب
-      final complete = list.length < _msgLimit &&
-          (await FirebaseDatabase.instance.ref('.info/connected').onSaved.first)
-                  .snapshot
-                  .value ==
-              true;
+      final complete = list.length < _msgLimit;
       await AppDatabase.instance
           .saveMessages(_myUid, _chatId, list, complete: complete);
     } catch (_) {
@@ -560,7 +546,7 @@ class _ChatScreenState extends State<ChatScreen> {
     _msgSub?.cancel();
     _sseSub?.cancel();
     _listCtl?.removeListener(_onListScroll);
-    _clearedSub?.cancel();
+    if (_clearedListener != null) chatClearedNotice.removeListener(_clearedListener!);
     _reactSub?.cancel();
     _pinSub?.cancel();
     _savedSub?.cancel();
@@ -570,15 +556,12 @@ class _ChatScreenState extends State<ChatScreen> {
       saveDraft(_myUid, _chatId, _controller.text);
       saveServerChatDraft(_chatId, _controller.text);
     }
-    _draftSub?.cancel();
     _blockSub?.cancel();
     _banSub?.cancel();
     _meVerSub?.cancel();
     _otherVerSub?.cancel();
     _meStyleSub?.cancel();
-    _otherStyleSub?.cancel();
     _typingSub?.cancel();
-    _offsetSub?.cancel();
     _typingTimer?.cancel();
     _expiryTimer?.cancel();
     sendTypingToServer(widget.otherUid, false);
@@ -759,7 +742,6 @@ class _ChatScreenState extends State<ChatScreen> {
 
   // ---------- المسودات ----------
   Timer? _draftTimer;
-  StreamSubscription<DatabaseEvent>? _draftSub;
   bool _draftRestored = false;
 
   // يحفظ المسودة بعد توقف الكتابة 800 ملّي ثانية (لتقليل الكتابة على الخادم)
@@ -824,7 +806,7 @@ class _ChatScreenState extends State<ChatScreen> {
     _typingSent = false;
     sendTypingToServer(widget.otherUid, false);
 
-    final localId = _messagesRef.push().key!;
+    final localId = '${DateTime.now().microsecondsSinceEpoch}${math.Random().nextInt(1 << 30)}';
     final item = <String, dynamic>{
       'id': localId,
       'sender': _myUid,
@@ -895,26 +877,9 @@ class _ChatScreenState extends State<ChatScreen> {
     item['pendingState'] = 'sent';
     _render();
     unlockAchievement('first_message');
-    // الستريك: نسجّل أن هذا الطرف أرسل اليوم (بلا انتظار ولا تعطيل للإرسال)
-    recordStreakMessage(
-      chatId: _chatId,
-      myUid: _myUid,
-    );
+    // السلسلة تُحسب على الخادم عند الإرسال
 
     try {
-      // تسجيل المحادثة في قائمة محادثات الطرفين
-      await FirebaseDatabase.instance.ref().update({
-        'user_chats/$_myUid/$_chatId': {
-          'with': widget.otherUid,
-          'updatedAt': ServerValue.timestamp,
-        },
-        'user_chats/${widget.otherUid}/$_chatId': {
-          'with': _myUid,
-          'updatedAt': ServerValue.timestamp,
-        },
-      });
-      // الإشعار بعد تسجيل قائمة المحادثات، لأن الخادم يحتاجها لمعرفة المستلم
-      Push.notifyPrivate(_chatId, id);
       // إن كان الطرف الآخر مشغولاً أو بعيداً مع رد تلقائي: نعرضه للمرسل بعد الإرسال
       if (!isSticker) {
         final st = await fetchUserStatus(widget.otherUid);
@@ -1438,13 +1403,11 @@ class _ChatScreenState extends State<ChatScreen> {
     var failed = 0;
     String? firstErr;
     for (final m in msgs) {
-      final err = await setSavedMessage(
-        uid: _myUid,
-        message: m,
-        saved: true,
-        isGroup: false,
-        srcId: _chatId,
+      final err = await setSavedPrivate(
+        msgId: m['id'] as String,
+        chatId: _chatId,
         srcName: widget.otherName,
+        saved: true,
       );
       if (err != null) {
         failed++;
@@ -1771,7 +1734,7 @@ class _ChatScreenState extends State<ChatScreen> {
                             : ChatBubbleFrame(
                           verified: isMe ? _meVerified : _otherVerified,
                           styleId: isMe ? _meStyle : _otherStyle,
-                                                    fresh: isFreshMessage(m['time'], _nowMs),
+                                                    fresh: isFreshMessage(m['time'], _nowMs) && (isMe ? _meEffect : _otherEffect),
                           isMe: isMe,
                           child: Column(
                             crossAxisAlignment: CrossAxisAlignment.end,

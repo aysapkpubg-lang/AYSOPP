@@ -1,5 +1,7 @@
 import 'dart:convert';
 
+import 'package:flutter/foundation.dart';
+
 import 'package:http/http.dart' as http;
 
 import '../chat_api/server_auth.dart' show chatApiBase;
@@ -11,6 +13,9 @@ import 'pm_chat.dart' show pmAuthHeaders;
 String _otherUidOf(String chatId, String me) {
   return chatId.split('_').firstWhere((p) => p != me, orElse: () => '');
 }
+
+/// يُطلق عند مسح سجل دردشة من شاشة الإجراءات، فتعيد الشاشة المفتوحة تحميل رسائلها
+final ValueNotifier<String?> chatClearedNotice = ValueNotifier<String?>(null);
 
 Future<void> syncChatClearToServer(String chatId, String me) async {
   final other = _otherUidOf(chatId, me);

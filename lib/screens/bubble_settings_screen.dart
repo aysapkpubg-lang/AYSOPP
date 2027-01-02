@@ -5,6 +5,7 @@ import '../data/local_store.dart';
 import 'package:flutter/material.dart';
 import 'bubble_styles.dart';
 import 'verified_bubble.dart';
+import '../chat_api/bubble_api.dart';
 
 /// مظهر فقاعة متاح للمستخدم.
 /// لإضافة مظهر جديد: أضف عنصراً هنا، وأضف تصميمه في bubble_styles.dart،
@@ -144,8 +145,18 @@ class BubbleSettingsScreen extends StatelessWidget {
                     try {
                       if (on) {
                         // الكتابة فوق القيمة القديمة تُلغي تفعيل المظهر السابق
+                        // الخادم يتحقق من الإتاحة أولاً، ثم نكتب في Firebase للشاشات التي ما زالت تقرأ منها
+                        final code = await setBubbleStyleOnServer(style.id);
+                        if (code == 403) {
+                          if (context.mounted) {
+                            ScaffoldMessenger.of(context).showSnackBar(
+                                const SnackBar(content: Text('هذا النمط غير متاح لك')));
+                          }
+                          return;
+                        }
                         await ref.set(style.id);
                       } else {
+                        await setBubbleStyleOnServer(null);
                         await ref.remove();
                       }
                     } catch (e) {

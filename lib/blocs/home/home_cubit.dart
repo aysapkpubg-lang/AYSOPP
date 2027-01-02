@@ -15,7 +15,6 @@ import '../../screens/contact_aliases.dart';
 import '../../screens/drafts.dart';
 import '../../screens/groups.dart';
 import '../../screens/message_cleanup.dart';
-import '../../screens/message_requests.dart';
 import '../../screens/presence.dart';
 import '../../screens/push.dart';
 import '../../screens/social_actions.dart';
@@ -37,11 +36,6 @@ class HomeCubit extends Cubit<HomeState> {
           (e) => _setFirebaseDrafts(draftsFrom(e.snapshot.value)),
           onError: (_) {},
         ));
-    _subs.add(watchIncomingRequests().listen(
-          (list) => _set(state.copyWith(
-              requestFrom: list.map((r) => '${r['senderUid']}').toSet())),
-          onError: (_) {},
-        ));
     ContactAliases.load();
     Presence.start();
     Push.register();
@@ -49,7 +43,6 @@ class HomeCubit extends Cubit<HomeState> {
     for (final p in [
       'user_groups/$myUid',
       'user_pins/$myUid',
-      'user_chat_pins/$myUid',
       'pinned_groups',
     ]) {
       FirebaseDatabase.instance.ref(p).keepSynced(true);

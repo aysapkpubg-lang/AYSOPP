@@ -3,6 +3,8 @@ import 'dart:async';
 import 'package:firebase_database/firebase_database.dart';
 import '../chat_api/current_user.dart';
 import '../data/local_store.dart';
+import '../chat_api/chat_stream.dart';
+import '../chat_api/streak_api.dart';
 import 'package:flutter/material.dart';
 
 /// نظام الستريك (على طريقة تيك توك) للمحادثات الخاصة والجروبات.
@@ -211,6 +213,10 @@ class StreakBadge extends StatefulWidget {
 }
 
 class _StreakBadgeState extends State<StreakBadge> {
+  // المحادثة الخاصة تقرأ من الخادم، والجروب يبقى على Firebase
+  bool get _isPrivate => widget.otherUid != null;
+  Map<String, dynamic>? _serverData;
+  StreamSubscription<Map<String, dynamic>>? _serverSub;
   late final Stream<DatabaseEvent> _allowStream =
       FirebaseDatabase.instance.ref(streakAllowPath(widget.chatId)).onSaved;
   late final Stream<DatabaseEvent> _stream =
@@ -221,6 +227,12 @@ class _StreakBadgeState extends State<StreakBadge> {
   void initState() {
     super.initState();
     StreakClock.ensure();
+    if (_isPrivate) {
+      _loadServer();
+      _serverSub = ChatStream.streakEvents.listen((e) {
+        if (e['chatId'] == widget.chatId) _loadServer();
+      });
+    }
     // تحديث الحالة كل دقيقة (الساعة الرملية والانقطاع)
     _timer = Timer.periodic(const Duration(minutes: 1), (_) {
       if (mounted) setState(() {});
@@ -230,11 +242,20 @@ class _StreakBadgeState extends State<StreakBadge> {
   @override
   void dispose() {
     _timer?.cancel();
+    _serverSub?.cancel();
     super.dispose();
+  }
+
+  // جلب حالة السلسلة من الخادم (للمحادثة الخاصة)
+  void _loadServer() {
+    fetchStreak(widget.otherUid!).then((d) {
+      if (mounted) setState(() => _serverData = d);
+    });
   }
 
   @override
   Widget build(BuildContext context) {
+    if (_isPrivate) return _serverBody(context);
     // تظهر الشارة تلقائياً حسب الأيام، ويستطيع المطور إظهارها لأي محادثة (خاصة أو جروب)
     return StreamBuilder<DatabaseEvent>(
       stream: _allowStream,
@@ -242,6 +263,28 @@ class _StreakBadgeState extends State<StreakBadge> {
         final forced = allowSnap.data?.snapshot.value == true;
         return _streamBody(context, forced);
       },
+    );
+  }
+
+  // المحادثة الخاصة: الحالة من الخادم، بنفس قواعد الظهور والعرض
+  Widget _serverBody(BuildContext context) {
+    final d = _serverData;
+    final forced = d?['allow'] == true;
+    final st = d == null || d['s'] == null
+        ? null
+        : StreakState.from({'s': d['s'], 'c': d['c'], 'a': d['a']});
+    final now = StreakClock.now();
+    final show = st != null && (st.visible(now) || (forced && st.alive(now)));
+    return AnimatedSwitcher(
+      duration: const Duration(milliseconds: 250),
+      switchInCurve: Curves.easeOutBack,
+      transitionBuilder: (child, anim) => FadeTransition(
+        opacity: anim,
+        child: ScaleTransition(scale: anim, child: child),
+      ),
+      child: !show
+          ? const SizedBox.shrink(key: ValueKey('none'))
+          : _badge(context, st!, now),
     );
   }
 
