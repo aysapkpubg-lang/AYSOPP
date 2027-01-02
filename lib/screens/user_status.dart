@@ -1,3 +1,4 @@
+import '../chat_api/presence_api.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_database/firebase_database.dart';
 import 'package:flutter/material.dart';
@@ -40,22 +41,33 @@ class UserStatus {
 }
 
 /// متابعة حالة مستخدم (تُعاد القيمة فوراً عند أي تغيير)
-Stream<UserStatus> watchUserStatus(String uid) {
-  return FirebaseDatabase.instance
-      .ref('user_status/$uid')
-      .onValue
-      .map((e) => UserStatus.fromMap(e.snapshot.value));
+Stream<UserStatus> watchUserStatus(String uid) async* {
+  // يُحدَّث كل 15 ثانية من الخادم
+  while (true) {
+    yield await fetchUserStatus(uid);
+    await Future.delayed(const Duration(seconds: 15));
+  }
 }
 
 /// قراءة الحالة مرة واحدة
 Future<UserStatus> fetchUserStatus(String uid) async {
-  final snap = await FirebaseDatabase.instance.ref('user_status/$uid').get();
-  return UserStatus.fromMap(snap.value);
+  final p = await fetchUserPresence(uid);
+  if (p == null) return UserStatus.none;
+  final st = '${p['status'] ?? 'normal'}';
+  return UserStatus(
+    mode: st == 'away' ? kStatusAway : kStatusBusy,
+    enabled: st == 'busy' || st == 'away',
+    autoReply: '${p['autoReply'] ?? ''}',
+  );
 }
 
 /// حفظ حالتي
 Future<void> saveMyStatus(UserStatus status) {
   final uid = FirebaseAuth.instance.currentUser!.uid;
+  postMyStatusToServer(
+    status: status.enabled ? status.mode : 'normal',
+    autoReply: status.autoReply.trim(),
+  );
   return FirebaseDatabase.instance.ref('user_status/$uid').set({
     'mode': status.mode,
     'enabled': status.enabled,

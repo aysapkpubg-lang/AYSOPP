@@ -38,3 +38,17 @@ Future<Map<String, dynamic>?> fetchUserPresence(String authUid) async {
     return null;
   }
 }
+
+/// Sends my busy/away state and auto-reply to the server (presence online flag unchanged).
+Future<void> postMyStatusToServer({required String status, required String autoReply}) async {
+  try {
+    if (FirebaseAuth.instance.currentUser == null) return;
+    await http
+        .post(
+          Uri.parse('$chatApiBase/api/me/presence'),
+          headers: await pmAuthHeaders(),
+          body: jsonEncode({'status': status, 'autoReply': autoReply}),
+        )
+        .timeout(const Duration(seconds: 15));
+  } catch (_) {}
+}
